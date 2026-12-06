@@ -37,7 +37,7 @@ statusband puts them all in one band above the prompt, updated live, and makes e
 
 ### The story
 
-In the terminal, Claude Code has its status line (`/statusline`). When I moved to the VS Code extension, I realised it wasn't there. So I built this plugin: two short hours with Claude, plus a few tweaks.
+In the terminal, Claude Code has its status line (`/statusline`). One day I typed `/statusline` in the Claude chat in VS Code, and realised it wasn't there. So I built this plugin: two short hours with Claude, plus a few tweaks.
 
 This is my first open source project, with Claude as the coder. I hope plenty of people find it useful. Requests and suggestions are welcome: open an issue or a pull request. The project will be updated now and then, when I feel like it or when a request calls for it.
 

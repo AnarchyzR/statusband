@@ -37,7 +37,7 @@ statusband les réunit dans une barre au-dessus de la saisie, mise à jour en di
 
 ### L'histoire
 
-Dans le terminal, Claude Code a sa ligne d'état (`/statusline`). En passant à l'extension VS Code, je me suis rendu compte qu'elle n'y était pas. Alors je me suis mis à faire ce plugin : deux petites heures avec Claude, plus quelques ajustements.
+Dans le terminal, Claude Code a sa ligne d'état (`/statusline`). Un jour, j'ai tapé `/statusline` dans le chat de Claude sous VS Code, et je me suis rendu compte qu'elle n'y était pas. Alors je me suis mis à faire ce plugin : deux petites heures avec Claude, plus quelques ajustements.
 
 C'est mon premier projet partagé en open source, avec Claude comme codeur. J'espère qu'il plaira au plus grand nombre. Je suis ouvert aux demandes et aux suggestions : ouvrez une issue ou une pull request. Le projet sera mis à jour de temps en temps, quand l'envie me prendra ou quand une demande le justifie.
 
