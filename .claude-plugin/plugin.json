@@ -1,0 +1,46 @@
+{
+  "name": "statusband",
+  "version": "1.0.0",
+  "description": "A live status band above the Claude Code prompt: model, effort, advisor, project and git branch, cost, prompt cache, context and 5 h / 7 day limits, plus an animated companion you can dress up. English and French.",
+  "license": "MIT",
+  "keywords": [
+    "statusline",
+    "status-bar",
+    "context",
+    "usage",
+    "limits",
+    "avatar",
+    "companion",
+    "vscode"
+  ],
+  "types": "./hooks/band/types.d.ts",
+  "hooks": [
+    "./hooks/band.json"
+  ],
+  "author": {
+    "name": "AnarchyzR"
+  },
+  "userConfig": {
+    "palette": {
+      "type": "string",
+      "title": "Gauge colors (default: feu)",
+      "default": "feu",
+      "required": false,
+      "description": "Starting colors: feu, neon, graphite, ocean… (every other one is in /statusband)."
+    },
+    "showAvatar": {
+      "type": "boolean",
+      "title": "Show the animated companion",
+      "default": true,
+      "required": false,
+      "description": "Shows the animated companion (VS Code and desktop)."
+    },
+    "avatar": {
+      "type": "string",
+      "title": "Character (default: cube)",
+      "description": "Starting character: cube, chat, robot, fantome, grenouille, panda, slime or renard.",
+      "default": "cube",
+      "required": false
+    }
+  }
+}

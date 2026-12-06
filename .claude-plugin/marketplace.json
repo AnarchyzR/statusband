@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "statusband",
+  "description": "statusband: a live status band for Claude Code.",
+  "owner": {
+    "name": "AnarchyzR"
+  },
+  "plugins": [
+    {
+      "name": "statusband",
+      "description": "A live status band above the prompt, with an animated companion.",
+      "source": "./",
+      "category": "productivity",
+      "author": {
+        "name": "AnarchyzR"
+      }
+    }
+  ]
+}

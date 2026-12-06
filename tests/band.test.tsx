@@ -1,0 +1,512 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const BAND = {
+  component: 'AbovePrompt',
+  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 100, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+} as const
+const WORKING = { ...BAND, props: { ...BAND.props, isWorking: true } } as const
+
+const SETTINGS = '{\n  "language": "french",\n  "advisorModel": "sonnet",\n  "modelSettings": { "claude-opus-5-5": { "effortLevel": "xhigh" } }\n}'
+const VSCODE = '{\r\n  "chat.fontSize": 13\r\n}\r\n'
+const found = async (ui: { find: (q: object) => Promise<unknown> }, q: object) => (await ui.find(q)) !== undefined
+
+// Un environnement complet : usage avec limites et cache, réglages, git, fichiers de VS Code.
+async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails = false, withPane = false) {
+  mock.store(on)
+  const now = Date.UTC(2026, 11, 6, 12, 0)
+  const iso = (min: number) => new Date(now + min * 60000).toISOString()
+  const calls: string[] = []
+  const written = new Map<string, string>()
+  on('clock.now', () => ({ value: now }) as never)
+  on('env.get', ($: any, e: any) => ({ value: { APPDATA: 'C:/Users/u/AppData/Roaming', OS: 'Windows_NT', HOME: 'C:/Users/u' }[e.name as string] }) as never)
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: { tokens: 24000, window: 200000, percent: 12 },
+      rateLimits: [
+        { kind: 'five_hour', percentUsed: 9, resetsAt: iso(261) },
+        { kind: 'seven_day', percentUsed: 86, resetsAt: iso(171) },
+      ],
+      cost: { usd: 1 },
+      promptCache: { isWarm: true, expiresAt: now + 58 * 60000, ttl: '1h' },
+    },
+  }) as never)
+  on('fs.read', ($: any, e: any) => {
+    const f = String(e.path).split('\\').join('/')
+    if (written.has(f)) return { value: written.get(f) } as never
+    if (f.endsWith('/.claude/settings.json')) return { value: SETTINGS } as never
+    if (f.endsWith('/.ponytail-active')) return { value: 'full' } as never
+    if (f.endsWith('/Code/User/settings.json')) return { value: vscodeFile } as never
+    if (f.endsWith('/statusband/widgets.json')) return { value: JSON.stringify([{ id: 'hello', icon: '👋', label: 'Salut', run: ['echo', 'salut'] }]) } as never
+    if (f.endsWith('/etoile.svg')) return { value: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="512"><path d="M12 2l3 7 7 .5z"/></svg>' } as never
+    return { deny: 'missing' } as never
+  })
+  // Un avatar perso déposé par l'utilisateur.
+  on('fs.list', ($: any, e: any) => ({ value: String(e.path).split('\\').join('/').match(/statusband\/avatars|mes-avatars/) ? ['etoile.svg', 'LISEZMOI.txt'] : [] }) as never)
+  on('fs.exists', ($: any, e: any) => ({ value: written.has(String(e.path).split('\\').join('/')) }) as never)
+  on('fs.write', ($: any, e: any) => {
+    written.set(String(e.path).split('\\').join('/'), e.content ?? e.text)
+    return { value: undefined } as never
+  })
+  // session.compact est un évènement à hooks : le moteur attend { skip } ou { messages }.
+  on('session.compact', () => {
+    if (compactFails) throw new Error('$.session.compact: not available in a headless (-p / SDK) session')
+    calls.push('compact')
+    return { skip: 'test : pas de vrai compactage' } as never
+  })
+  // Sans ce hook, $.ui.open échoue comme sur une surface sans fenêtres : les réglages s'ouvrent alors sous la barre.
+  if (withPane) {
+    on('ui.open', (_: any, e: any) => {
+      calls.push(`open:${e.id}`)
+      return { value: { isPlaced: true } } as never
+    })
+  }
+  on('prompt.fill', ($: any, e: any) => {
+    calls.push(`fill:${e.text}`)
+    return { isFilled: true } as never
+  })
+  on('command.run', ($: any, e: any) => {
+    calls.push(JSON.stringify(e))
+    return { text: '' } as never
+  })
+  on('ui.toast', ($: any, e: any) => {
+    calls.push(`toast:${e.text}`)
+    return { value: undefined } as never
+  })
+  on('command.list', () => ({ value: [
+    { name: 'caveman:caveman', description: 'Short answers', source: 'plugin', plugin: 'caveman' },
+    { name: 'model', description: 'Set the model', source: 'builtin' },
+  ] }) as never)
+  on('prompt.submit', ($: any, e: any) => {
+    calls.push(`submit:${e.text}`)
+    return { text: e.text } as never
+  })
+  on('session.model', () => ({ value: 'claude-opus-5-5' }) as never)
+  on('session.cwd', () => ({ value: 'C:/Users/u/demo' }) as never)
+  // git : « status -b » (branche main, 2 fichiers modifiés, 1 commit d'avance, 3 de retard), liste des branches, changement de branche.
+  on('process.run', ($: any, e: any) => {
+    const cmd = JSON.stringify(e)
+    let stdout = 'main\n'
+    if (cmd.includes('"status"')) stdout = '## main...origin/main [ahead 1, behind 3]\n M a.lua\n?? b.lua\n'
+    if (cmd.includes('for-each-ref')) stdout = 'main\ndev\nfeature/x\n'
+    if (cmd.includes('"switch"')) calls.push(`git:${cmd}`)
+    if (cmd.includes('"echo","salut"')) calls.push('widget:hello')
+    // Boîtes de dialogue Windows (PowerShell) et ouverture dans VS Code.
+    if (cmd.includes('OpenFileDialog')) stdout = 'nouveau.svg\n'
+    if (cmd.includes('FolderBrowserDialog')) stdout = 'D:\\mes-avatars\n'
+    if (cmd.includes('Fichier de widgets')) stdout = 'D:\\w.json\n'
+    if (cmd.includes('powershell') || cmd.includes('"code"')) calls.push(`run:${cmd}`)
+    const bad = cmd.includes('"switch","bad"')
+    return { value: { exitCode: bad ? 1 : 0, stdout, stderr: bad ? 'error: pathspec' : '' } } as never
+  })
+  on('session.start', ($: any, e: any) => ({ cwd: e.cwd }))
+  // Réponses de base sous les hooks du plugin : un message, un outil (qui échoue si la commande est « rate »), la fin du tour.
+  on('tool.call', ($: any, e: any) => (e.command === 'rate' ? { deny: 'test : échec' } : { result: 'ok' }) as never)
+  on('turn.complete', () => ({ text: '' }) as never)
+  await $.session.start({ cwd: 'C:/Users/u/demo', surface: null } as never)
+  return { calls, written }
+}
+
+test('le tableau de bord affiche tout, sur VS Code et dans le terminal', async ($: any, on: any) => {
+  await setup($, on)
+  for (const surface of ['vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ plugin: 'statusband', surface, ...BAND })
+    expect(await found(ui, { type: 'Text', text: /statusband :/ })).toBe(false)
+    for (const [label, text] of [
+      ['modèle', /Opus 5\.5/], ['effort', /XHigh/], ['dossier', /demo/], ['branche', /main/], ['modifs', /● 2/], ['avance', /↑1/], ['retard', /↓3/], ['bourse', /\$1\.00/],
+      ['ctx', /^\s*12%$/], ['tokens', /24k \/ 200k/], ['5h', /^\s*9%$/], ['5h reste', /4h21/],
+      ['7j', /^\s*86%$/], ['7j reste', /2h51/], ['crâne', /💀/],
+      ['advisor', /Sonnet 5\.5/], ['ponytail', /^Full$/], ['coût', /\$1\.00/],
+      ['cache clair', /Actif · 58min/], ['compacter', /Compacter/],
+    ] as const) {
+      expect(`${surface} ${label}: ${await found(ui, { type: 'Text', text })}`).toBe(`${surface} ${label}: true`)
+    }
+    // L'avatar n'existe qu'hors terminal ; au repos quand rien ne tourne.
+    expect(`${surface} avatar: ${await found(ui, { type: 'Svg' })}`).toBe(`${surface} avatar: ${surface !== 'terminal'}`)
+    if (surface !== 'terminal') expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('il dit bonjour')
+    await ui.unmount()
+  }
+})
+
+test('les clics : compacter, ponytail, advisor', async ($: any, on: any) => {
+  const { calls, written } = await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+
+  await ui.press({ key: 'compact' })
+  expect(calls).toContain('compact')
+
+  expect(await found(ui, { key: 'pt-lite' })).toBe(false)
+  await ui.press({ key: 'ponytailmenu' })
+  await ui.press({ key: 'pt-lite' })
+  expect(calls.filter(c => c.includes('ponytail:ponytail') && c.includes('"lite"')).length).toBe(1)
+
+  // Advisor : le menu liste off / Sonnet / Opus / Fable et lance /advisor avec le choix.
+  expect(await found(ui, { key: 'adv-opus' })).toBe(false)
+  await ui.press({ key: 'advisormenu' })
+  for (const id of ['off', 'sonnet', 'opus', 'fable']) expect(`${id}: ${await found(ui, { key: `adv-${id}` })}`).toBe(`${id}: true`)
+  await ui.press({ key: 'adv-opus' })
+  expect(calls.filter(c => c.includes('"command":"advisor"') && c.includes('"args":"opus"')).length).toBe(1)
+  expect(await found(ui, { key: 'adv-opus' })).toBe(false) // le menu se referme
+  // Au démarrage : Off retire advisorModel de settings.json, sans toucher au reste.
+  await ui.press({ key: 'advisormenu' })
+  await ui.press({ key: 'advdefault-off' })
+  const saved = JSON.parse(written.get('C:/Users/u/.claude/settings.json') ?? '{}')
+  expect('advisorModel' in saved).toBe(false)
+  expect(saved.modelSettings !== undefined).toBe(true)
+  await ui.unmount()
+})
+
+test("l'apparence : police, fond et couleur des barres, sans perdre le reste du fichier", async ($: any, on: any) => {
+  const { calls, written } = await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  await ui.press({ key: 'lookmenu' })
+  for (const key of ['font-segoe', 'font-cascadia', 'size-+', 'bg-graphite', 'bars-neon', 'bars-feu']) {
+    expect(`${key}: ${await found(ui, { key })}`).toBe(`${key}: true`)
+  }
+  const file = 'C:/Users/u/AppData/Roaming/Code/User/settings.json'
+
+  await ui.press({ key: 'font-segoe' })
+  expect(JSON.parse(written.get(file)!)['chat.fontFamily']).toContain('Segoe UI')
+  expect(written.get(file)).toContain('\r\n') // fins de ligne d'origine conservées
+  expect(written.get(`${file}.bak-statusband`)).toBe(VSCODE) // copie de sécurité = l'original
+
+  await ui.press({ key: 'size-+' })
+  await ui.press({ key: 'bg-graphite' })
+  const out = JSON.parse(written.get(file)!)
+  expect(out['chat.fontSize']).toBe(14)
+  expect(out['workbench.colorCustomizations']['progressBar.background']).toBe('#E3121B')
+  expect(written.get(`${file}.bak-statusband`)).toBe(VSCODE) // la copie n'est faite qu'une fois
+  expect(calls.some(c => c.startsWith('toast:Apparence : fond Graphite'))).toBe(true)
+
+  // Couleurs des barres : le choix est retenu et appliqué aux cases.
+  const before = JSON.stringify(await ui.find({ type: 'Text', text: /^\s*86%$/ }))
+  expect(before).toContain('#f87171') // palette Feu par défaut : rouge au-delà de 80 %
+  await ui.press({ key: 'bars-neon' })
+  const after = JSON.stringify(await ui.find({ type: 'Text', text: /^\s*86%$/ }))
+  expect(after).toContain('#f472b6')
+  await ui.unmount()
+})
+
+test('projet : la branche réagit — liste, changement, refus pendant le travail', async ($: any, on: any) => {
+  const { calls } = await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  expect(await found(ui, { key: 'git-dev' })).toBe(false)
+  await ui.press({ key: 'projectmenu' })
+  for (const b of ['main', 'dev', 'feature/x']) expect(`${b}: ${await found(ui, { key: `git-${b}` })}`).toBe(`${b}: true`)
+  await ui.press({ key: 'git-dev' })
+  expect(calls.some(c => c.startsWith('git:') && c.includes('"switch","dev"'))).toBe(true)
+  expect(calls.some(c => c === 'toast:Branche : dev')).toBe(true)
+  expect(await found(ui, { key: 'git-dev' })).toBe(false) // le menu se referme
+  await ui.unmount()
+
+  // Pendant que Claude travaille : refusé, aucun git switch de plus.
+  const busy = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...WORKING })
+  await busy.press({ key: 'projectmenu' })
+  await busy.press({ key: 'git-dev' })
+  expect(calls.filter(c => c.startsWith('git:')).length).toBe(1)
+  expect(calls.some(c => c.includes('refusé : Claude travaille'))).toBe(true)
+  await busy.unmount()
+})
+
+test('mise en page : puces par défaut, fiche au choix, mêmes boutons', async ($: any, on: any) => {
+  await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  for (const key of ['modelmenu', 'advisormenu', 'ponytailmenu', 'projectmenu', 'costmenu', 'cachemenu']) {
+    expect(`${key}: ${await found(ui, { key })}`).toBe(`${key}: true`)
+  }
+  expect(await found(ui, { type: 'Text', text: /^SESSION$/ })).toBe(false) // les puces n'ont pas de titre de section
+  await ui.press({ key: 'lookmenu' })
+  await ui.press({ key: 'layout-fiche' })
+  expect(await found(ui, { type: 'Text', text: /^SESSION$/ })).toBe(true)
+  expect(await found(ui, { key: 'modelmenu' })).toBe(true)
+  await ui.press({ key: 'layout-puces' })
+  // Taille du HUD : les jauges s'allongent en « Grande ».
+  expect(await found(ui, { type: 'Text', text: /^■{11,}$/ })).toBe(false)
+  await ui.press({ key: 'scale-l' })
+  expect(await found(ui, { type: 'Text', text: /^■{11,}$/ })).toBe(true)
+  expect(await found(ui, { key: 'scale-s' })).toBe(true)
+  // Affichage : masquer la puce coût et la jauge 7 jours, puis tout remettre.
+  await ui.press({ key: 'show-cost' })
+  await ui.press({ key: 'show-7j' })
+  expect('cost:' + await found(ui, { key: 'costmenu' })).toBe('cost:false')
+  expect('7j:' + await found(ui, { type: 'Text', text: /^7 jours$/ })).toBe('7j:false')
+  expect(await found(ui, { key: 'modelmenu' })).toBe(true)
+  await ui.press({ key: 'reset-all' })
+  expect(await found(ui, { key: 'costmenu' })).toBe(true)
+  expect(await found(ui, { type: 'Text', text: /^7 jours$/ })).toBe(true)
+  expect(await found(ui, { type: 'Text', text: /^SESSION$/ })).toBe(false)
+  await ui.unmount()
+})
+
+test('compacter : repli sur /compact quand session.compact est indisponible (panneau VS Code)', async ($: any, on: any) => {
+  const { calls } = await setup($, on, undefined, true)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  await ui.press({ key: 'compact' })
+  expect(calls).not.toContain('compact')
+  expect(calls).toContain('fill:/compact')
+  expect(calls.some(c => c.startsWith('toast:« /compact » est prêt'))).toBe(true)
+  await ui.unmount()
+})
+
+test('réduire la barre sur une ligne, puis la déplier', async ($: any, on: any) => {
+  await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  expect(await found(ui, { key: 'collapse' })).toBe(true)
+  await ui.press({ key: 'collapse' })
+  expect(await found(ui, { key: 'collapse' })).toBe(false)
+  for (const [label, text] of [['modèle', /Opus 5\.5/], ['ctx', /12%/], ['7j', /86%/], ['coût', /\$1\.00/], ['déplier', /Déplier/]] as const) {
+    expect(`${label}: ${await found(ui, { type: 'Text', text })}`).toBe(`${label}: true`)
+  }
+  expect(await found(ui, { type: 'Svg' })).toBe(true) // l'avatar reste, en petit
+  await ui.press({ key: 'expand' })
+  expect(await found(ui, { key: 'collapse' })).toBe(true)
+  await ui.unmount()
+})
+
+test('valeurs cliquables : modèle, effort, coût', async ($: any, on: any) => {
+  const { calls } = await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  // Modèle : le menu liste les 4 modèles, un clic lance /model puis referme.
+  await ui.press({ key: 'modelmenu' })
+  for (const id of ['sonnet', 'opus', 'haiku', 'fable']) expect(`${id}: ${await found(ui, { key: `model-${id}` })}`).toBe(`${id}: true`)
+  expect(await found(ui, { type: 'Text', text: /vide le cache/ })).toBe(true)
+  await ui.press({ key: 'model-sonnet' })
+  expect(calls.filter(c => c.includes('"command":"model"') && c.includes('"args":"sonnet"')).length).toBe(1)
+  expect(await found(ui, { key: 'model-sonnet' })).toBe(false)
+  // Effort : 5 niveaux, un clic lance /effort.
+  await ui.press({ key: 'modelmenu' })
+  for (const l of ['low', 'medium', 'high', 'xhigh', 'max']) expect(`${l}: ${await found(ui, { key: `effort-${l}` })}`).toBe(`${l}: true`)
+  await ui.press({ key: 'effort-high' })
+  expect(calls.filter(c => c.includes('"command":"effort"') && c.includes('"args":"high"')).length).toBe(1)
+  // /effort et /advisor « pour cette session » n'écrivent pas settings.json : la puce suit la commande.
+  await ui.press({ key: 'modelmenu' })
+  await ui.press({ key: 'effort-low' })
+  expect(await found(ui, { type: 'Text', text: /^Low$/ })).toBe(true)
+  await ui.press({ key: 'advisormenu' })
+  await ui.press({ key: 'adv-off' })
+  expect(await found(ui, { type: 'Text', text: /^Off$/ })).toBe(true)
+  // Coût : l'explication.
+  await ui.press({ key: 'costmenu' })
+  expect(await found(ui, { type: 'Text', text: /ce que ça vaudrait/ })).toBe(true)
+  await ui.unmount()
+})
+
+test("avatar : choix du personnage et aide sur le cache", async ($: any, on: any) => {
+  await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('Cube')
+  await ui.press({ key: 'lookmenu' })
+  for (const id of ['cube', 'chat', 'robot', 'fantome']) expect(`${id}: ${await found(ui, { key: `avatar-${id}` })}`).toBe(`${id}: true`)
+  await ui.press({ key: 'avatar-chat' })
+  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('Minou')
+  await ui.press({ key: 'cachemenu' })
+  expect(await found(ui, { type: 'Text', text: /facturé plein tarif/ })).toBe(true)
+  await ui.unmount()
+})
+
+test("l'apparence refuse un settings.json avec commentaires", async ($: any, on: any) => {
+  const { calls, written } = await setup($, on, '{\n // mon commentaire\n "a": 1\n}')
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  await ui.press({ key: 'lookmenu' })
+  await ui.press({ key: 'font-segoe' })
+  expect(calls.some(c => c.startsWith('toast:Apparence impossible'))).toBe(true)
+  expect([...written.keys()].some(k => k.includes('Code/User'))).toBe(false) // rien écrit, pas même la copie
+  await ui.unmount()
+})
+
+test("l'avatar change d'humeur selon la session : réflexion, travail, galère, repos", async ($: any, on: any) => {
+  await setup($, on)
+  const label = async (props: typeof BAND | typeof WORKING) => {
+    const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...props })
+    const svg = JSON.stringify(await ui.find({ type: 'Svg' }))
+    await ui.unmount()
+    return svg
+  }
+  expect(await label(BAND)).toContain('il dit bonjour') // au démarrage : il salue
+
+  await $.prompt.submit({ text: 'fais ça', origin: { kind: 'user' } } as never)
+  expect(await label(WORKING)).toContain('il réfléchit')
+  expect(await label(BAND)).toContain('il dort') // rien ne tourne : il dort, quelle que soit l'humeur retenue
+
+  await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+  expect(await label(WORKING)).toContain('il travaille')
+  // L'outil choisit l'accessoire : Edit = clavier (et l'étiquette « Écrit… »), WebSearch = globe.
+  await $.tool.call({ tool: 'Edit', command: 'x' } as never)
+  const typing = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...WORKING })
+  expect(JSON.stringify(await typing.find({ type: 'Svg' }))).toContain('M12 95 L84 95')
+  expect(await found(typing, { type: 'Text', text: 'Écrit…' })).toBe(true)
+  await typing.unmount()
+  await $.tool.call({ tool: 'WebSearch', command: 'x' } as never)
+  expect(await label(WORKING)).toContain('#3b82f6')
+
+  await $.tool.call({ tool: 'Bash', command: 'rate' } as never)
+  expect(await label(WORKING)).toContain('ça coince')
+
+  await $.turn.complete({ answer: '', durationMs: 1000 } as never)
+  expect(await label(BAND)).toContain('terminé') // fin de tour : il fête, bâille, s'endort
+  expect(await label(WORKING)).toContain('il réfléchit') // isWorking encore vrai dans ce montage
+
+  // Compacter : il s'écrase pendant l'opération puis fête la fin.
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  await ui.press({ key: 'compact' })
+  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('terminé')
+  await ui.unmount()
+})
+
+test('réglages dans une fenêtre à part (pane) : ⚙ Personnaliser l’ouvre, les boutons y marchent', async ($: any, on: any) => {
+  const { calls, written } = await setup($, on, undefined, false, true)
+  const band = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  await band.press({ key: 'lookmenu' })
+  expect(calls).toContain('open:statusband-settings')
+  expect(await found(band, { key: 'show-cost' })).toBe(false) // rien ne s'ouvre sous la barre
+  const pane = await $.ui.mount({
+    plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
+    props: { title: 'Réglages · statusband', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  for (const key of ['show-cost', 'scale-l', 'layout-fiche', 'avatar-robot', 'reset-all', 'closepane']) {
+    expect(`${key}: ${await found(pane, { key })}`).toBe(`${key}: true`)
+  }
+  await pane.press({ key: 'show-cost' })
+  expect(await found(band, { key: 'costmenu' })).toBe(false)
+  // Widgets : l'heure s'ajoute à la barre.
+  await pane.press({ key: 'widget-clock' })
+  expect(await found(band, { type: 'Text', text: /^\d\d:\d\d$/ })).toBe(true)
+  // Compteurs : un message et un outil raté comptés dans les widgets.
+  await pane.press({ key: 'widget-turns' })
+  await pane.press({ key: 'widget-tools' })
+  await $.prompt.submit({ text: 'go', origin: { kind: 'user' } } as never)
+  await $.tool.call({ tool: 'Bash', command: 'rate' } as never).catch(() => undefined)
+  expect('msg ' + await found(band, { type: 'Text', text: /^1 message$/ })).toBe('msg true')
+  expect('tools ' + await found(band, { type: 'Text', text: /1 outil · 1 ✗/ })).toBe('tools true')
+  // Taille du compagnon, raccourci épinglé, widget perso.
+  await pane.press({ key: 'avsize-xl' })
+  expect(await found(pane, { key: 'avsize-xl' })).toBe(true)
+  for (const key of ['widgetsfile', 'widgetsrun']) expect(`${key}: ${await found(pane, { key })}`).toBe(`${key}: true`)
+  // widgets.json s'ouvre dans VS Code (code -r), pas avec « Ouvrir avec… ».
+  await pane.press({ key: 'widgetsfile' })
+  expect('code ' + calls.some(c => c.startsWith('run:') && c.includes('"code","-r"'))).toBe('code true')
+  // Compagnons : sélecteur de fichiers (copie + choisi), puis sélecteur de dossier.
+  await pane.press({ key: 'avataradd' })
+  expect('add ' + calls.some(c => c.includes('OpenFileDialog') && c.includes('Copy-Item'))).toBe('add true')
+  await pane.press({ key: 'avatardir' })
+  expect('dir ' + await found(pane, { type: 'Text', text: 'D:\\mes-avatars' })).toBe('dir true')
+  // Galerie : « Commande » par défaut, puis « Sur le web » au clic (avec ce qui la déclenche).
+  expect('cmd ' + await found(pane, { type: 'Text', text: 'quand Claude lance une commande' })).toBe('cmd true')
+  await pane.press({ key: 'anim-web' })
+  expect('web ' + await found(pane, { type: 'Text', text: 'recherche ou page internet' })).toBe('web true')
+  // Garde-robe : un chapeau en remplace un autre, le visage se cumule, « Tout enlever » vide tout.
+  await pane.press({ key: 'wear-casquette' })
+  await pane.press({ key: 'wear-bonnet' })
+  await pane.press({ key: 'wear-rousseur' })
+  await pane.press({ key: 'wear-rouge' })
+  expect('worn ' + await found(pane, { key: 'wear-bonnet' })).toBe('worn true')
+  expect('worn ' + JSON.stringify(await pane.find({ key: 'wear-casquette' })).includes('✓')).toBe('worn false')
+  expect('worn ' + JSON.stringify(await pane.find({ key: 'wear-rousseur' })).includes('✓') + JSON.stringify(await pane.find({ key: 'wear-rouge' })).includes('✓')).toBe('worn truetrue')
+  await pane.press({ key: 'wear-none' })
+  expect('none ' + JSON.stringify(await pane.find({ key: 'wear-bonnet' })).includes('✓')).toBe('none false')
+  // Tailles au pas : compagnon Très grand (160) -> 168 px, jauges 10 -> 11 cases.
+  await pane.press({ key: 'avpx-plus' })
+  expect('px ' + await found(pane, { type: 'Text', text: '168 px' })).toBe('px true')
+  await pane.press({ key: 'cells-plus' })
+  expect('cells ' + await found(pane, { type: 'Text', text: '11 cases' })).toBe('cells true')
+  // Fichier de widgets choisi dans une fenêtre Windows.
+  await pane.press({ key: 'widgetspick' })
+  expect('wfile ' + await found(pane, { type: 'Text', text: /D:\\w\.json/ })).toBe('wfile true')
+  // Styles de puces : pastilles (fond teinté), séparées (filet │).
+  await pane.press({ key: 'chipstyle-separe' })
+  expect('sep ' + await found(band, { type: 'Text', text: '│' })).toBe('sep true')
+  await pane.press({ key: 'chipstyle-pastille' })
+  expect(await found(band, { type: 'Text', text: '│' })).toBe(false)
+  // Nouvelles mises en page.
+  for (const id of ['haut', 'centre']) {
+    await pane.press({ key: `layout-${id}` })
+    expect(`${id}: ${await found(band, { key: 'collapse' })}`).toBe(`${id}: true`)
+  }
+  // Style des jauges : des points au lieu des carrés.
+  await pane.press({ key: 'barstyle-points' })
+  expect(await found(band, { type: 'Text', text: /^●+$/ })).toBe(true)
+  // Mise en page « une ligne » puis « compagnon à gauche ».
+  await pane.press({ key: 'layout-ligne' })
+  expect(await found(band, { key: 'expand' })).toBe(true)
+  await pane.press({ key: 'layout-gauche' })
+  expect(await found(band, { key: 'expand' })).toBe(false)
+  expect(await found(band, { key: 'collapse' })).toBe(true)
+  // Avatars : les 8 intégrés et le fichier perso.
+  for (const key of ['avatar-panda', 'avatar-renard', 'avatar-custom_etoile_svg', 'avatardir', 'motion-calme']) {
+    expect(`${key}: ${await found(pane, { key })}`).toBe(`${key}: true`)
+  }
+  await pane.press({ key: 'avatar-custom_etoile_svg' })
+  expect(await found(band, { type: 'Svg' })).toBe(true)
+  // Plugins : couper un plugin écrit settings.json (avec copie de secours).
+  written.set('C:/Users/u/.claude/settings.json', JSON.stringify({ enabledPlugins: { 'ponytail@market': true, 'statusband@statusband': true } }))
+  await pane.press({ key: 'widget-session' }) // redessine la fenêtre avec la liste à jour
+  await pane.press({ key: 'plugin-ponytail@market' })
+  expect(JSON.parse(written.get('C:/Users/u/.claude/settings.json')!).enabledPlugins['ponytail@market']).toBe(false)
+  expect(written.has('C:/Users/u/.claude/settings.json.bak-statusband')).toBe(true)
+  await pane.press({ key: 'plugin-statusband@statusband' })
+  expect(JSON.parse(written.get('C:/Users/u/.claude/settings.json')!).enabledPlugins['statusband@statusband']).toBe(true)
+  await pane.unmount()
+  await band.unmount()
+})
+
+
+test('raccourcis, widgets perso et Caveman', async ($: any, on: any) => {
+  const { calls, written } = await setup($, on, undefined, false, true)
+  written.set('C:/Users/u/.claude/settings.json', JSON.stringify({ enabledPlugins: { 'caveman@dir': true } }))
+  const band = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  const pane = await $.ui.mount({
+    plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
+    props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  // Les commandes de Claude Code ne sont pas proposées, celles des plugins oui.
+  expect(await found(pane, { key: 'pin-model' })).toBe(false)
+  await pane.press({ key: 'pin-caveman:caveman' })
+  await band.press({ key: 'run-caveman:caveman' })
+  expect(calls.filter(c => c.includes('"command":"caveman:caveman"')).length).toBe(1)
+  // Widget perso : défini mais pas ajouté, sa commande n'est jamais lancée ; ajouté, elle part tout de suite.
+  expect('avant ' + calls.includes('widget:hello')).toBe('avant false')
+  await pane.press({ key: 'widget-c-hello' })
+  expect('après ' + calls.includes('widget:hello')).toBe('après true')
+  expect(await found(band, { type: 'Text', text: /^main$/ })).toBe(true)
+  // Caveman : On lance la commande, Off envoie « normal answers ».
+  await pane.press({ key: 'widget-caveman' })
+  await band.press({ key: 'cavemenu' })
+  await band.press({ key: 'cave-off' })
+  expect(calls).toContain('submit:normal answers')
+  expect(await found(band, { type: 'Text', text: /^Off$/ })).toBe(true)
+  await pane.unmount()
+  await band.unmount()
+})
+
+test("langue : anglais sans réglage « language », français d'un clic", async ($: any, on: any) => {
+  const { written } = await setup($, on, VSCODE, false, true)
+  written.set('C:/Users/u/.claude/settings.json', '{ "advisorModel": "sonnet" }')
+  const band = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  const pane = await $.ui.mount({
+    plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
+    props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  for (const text of [/Active · 58min/, /⟲ Compact$/, /Sonnet 5\.5 · 2 models/]) expect(`${text}: ${await found(band, { type: 'Text', text })}`).toBe(`${text}: true`)
+  expect(JSON.stringify(await band.find({ type: 'Svg' }))).toContain('saying hello')
+  for (const text of [/^Layout$/, /^WARDROBE$/, /^Every choice applies right away/]) expect(`${text}: ${await found(pane, { type: 'Text', text })}`).toBe(`${text}: true`)
+  // Tout ce qui s'affiche en anglais (fenêtre, barre et chacun de ses menus) : aucun reste de français.
+  const texts = (node: any): string[] => node === undefined || node === null ? [] : [
+    ...['text', 'label', 'alt', 'title'].map(k => (k === 'text' ? node.text : node.props?.[k])).filter((v: unknown) => typeof v === 'string'),
+    ...(node.children ?? []).flatMap(texts),
+  ]
+  const seen = texts(await pane.find({ type: 'Box' }))
+  for (const menu of ['ponytailmenu', 'advisormenu', 'cachemenu', 'projectmenu', 'modelmenu', 'costmenu']) {
+    await band.press({ key: menu })
+    seen.push(...texts(await band.find({ type: 'Box' })))
+    await band.press({ key: menu })
+  }
+  const french = /[éèêàçùûôîœ]|\b(le|la|les|des|du|de|tes|ton|ta|une|est|pas|dans|pour|avec|sans|aucun|fichier|choix|réglages?)\b/i
+  expect(seen.length > 100).toBe(true)
+  expect(seen.filter(t => french.test(t) && !/statusband|README|Français/.test(t))).toEqual([])
+  // Un clic sur Français : la barre et la fenêtre changent de langue.
+  await pane.press({ key: 'lang-fr' })
+  expect(await found(band, { type: 'Text', text: /Actif · 58min/ })).toBe(true)
+  expect(await found(pane, { type: 'Text', text: /^Mise en page$/ })).toBe(true)
+  await pane.unmount()
+  await band.unmount()
+})
