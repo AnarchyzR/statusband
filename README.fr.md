@@ -35,11 +35,13 @@ Pendant que Claude travaille, on se pose toujours les mêmes questions : *quel m
 
 statusband les réunit dans une barre au-dessus de la saisie, mise à jour en direct, et rend chacune cliquable : changer de modèle ou d'effort, de branche, compacter le contexte, couper ou remettre l'advisor. Et comme regarder un sablier, c'est triste, un petit compagnon montre ce que fait Claude : il tape au clavier quand Claude modifie un fichier, fait tourner un globe sur le web, sort la loupe quand il lit, ouvre un terminal quand il lance une commande.
 
-## Ce qu'elle affiche
+### L'histoire
 
-<p align="center">
-  <img src="docs/layouts.png" alt="Les sept mises en page">
-</p>
+Dans le terminal, Claude Code a sa ligne d'état (`/statusline`). En passant à l'extension VS Code, je me suis rendu compte qu'elle n'y était pas. Alors je me suis mis à faire ce plugin : deux petites heures avec Claude, plus quelques ajustements.
+
+C'est mon premier projet partagé en open source, avec Claude comme codeur. J'espère qu'il plaira au plus grand nombre. Je suis ouvert aux demandes et aux suggestions : ouvrez une issue ou une pull request. Le projet sera mis à jour de temps en temps, quand l'envie me prendra ou quand une demande le justifie.
+
+## Ce qu'elle affiche
 
 | Puce ou jauge | Ce qu'elle dit | Un clic pour |
 |---|---|---|
@@ -64,17 +66,45 @@ Puis tape `/reload-plugins` (ou relance Claude Code).
 
 **Il faut :** une version de Claude Code qui affiche l'interface des plugins. Testé avec Claude Code 2.1.319 et l'extension VS Code 2.1.337, sous Windows. Le compagnon s'affiche dans le panneau VS Code ou l'application de bureau (le terminal ne sait pas le dessiner).
 
-## Réglages
+## Tout se personnalise
 
-Clic sur **⚙** sous le compagnon, ou `/statusband`. Chaque choix s'applique tout de suite et reste enregistré.
+Presque tout dans la barre se règle. Clic sur **⚙** sous le compagnon, ou `/statusband` : chaque choix s'applique tout de suite et reste enregistré.
 
-- **Langue :** English ou Français. Par défaut, statusband suit le réglage `language` de Claude Code (français s'il est en français, anglais sinon).
-- **Mise en page :** sept dispositions, chacune avec son aperçu.
-- **Compagnon :** huit personnages, tes propres `.svg`, la taille, des animations vivantes ou calmes, et une galerie pour voir chaque animation.
+<table>
+<tr>
+<td width="40%"><img src="docs/settings.png" alt="La fenêtre de réglages, avec l'aperçu de chaque mise en page"></td>
+<td>
+
+- **Mise en page :** 7 dispositions, chacune avec son aperçu.
+- **Style :** 5 styles de puce, 9 styles de jauge, 12 palettes (dont une pour les daltoniens), longueur des jauges.
+- **Compagnon :** 8 personnages ou ton propre `.svg`, 22 habits, la taille, des animations vivantes ou calmes, et une galerie de toutes les humeurs.
 - **Affichage :** montrer ou masquer chaque puce et chaque jauge.
-- **Widgets, Raccourcis, Plugins :** ajouter des puces, épingler des commandes, activer ou couper des plugins.
-- **Style :** 12 palettes de couleurs (dont une pour les daltoniens), 9 styles de jauge, 5 styles de puce, longueur des jauges.
-- **Panneau Claude (VS Code) :** police, taille et fond de tout le panneau Claude. Une copie de secours de tes réglages VS Code est gardée, avec un bouton pour les remettre.
+- **Widgets :** 11 fournis, plus toutes les commandes que tu veux.
+- **Raccourcis et plugins :** épingler une commande de plugin en bouton, activer ou couper des plugins.
+- **Panneau Claude (VS Code) :** police, taille et fond de tout le panneau, avec copie de secours et retour en un clic.
+- **Langue :** English ou Français. Par défaut, suit le réglage `language` de Claude Code.
+
+</td>
+</tr>
+</table>
+
+### Styles
+
+<p align="center">
+  <img src="docs/styles.png" alt="Les 5 styles de puce, les 9 styles de jauge et les 12 palettes">
+</p>
+
+### Mises en page
+
+<p align="center">
+  <img src="docs/layouts.png" alt="Les sept mises en page">
+</p>
+
+### Widgets
+
+<p align="center">
+  <img src="docs/widgets.png" alt="Widgets : heure, date, messages, outils, dernier tour, et deux maison (dernier commit, version de Node)">
+</p>
 
 ## Les compagnons
 

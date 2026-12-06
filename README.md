@@ -35,11 +35,13 @@ While Claude works, the questions are always the same: *which model am I on? How
 
 statusband puts them all in one band above the prompt, updated live, and makes each one clickable: change the model or effort, switch branches, compact the context, turn the advisor on or off. And because watching a spinner is dull, a small companion shows what Claude is doing: typing on a keyboard when it edits a file, spinning a globe on the web, holding a magnifier when it reads, opening a terminal when it runs a command.
 
-## What it shows
+### The story
 
-<p align="center">
-  <img src="docs/layouts.png" alt="The seven layouts: chips, gauges on top, companion left, companion on top, companion center, card, one line">
-</p>
+In the terminal, Claude Code has its status line (`/statusline`). When I moved to the VS Code extension, I realised it wasn't there. So I built this plugin: two short hours with Claude, plus a few tweaks.
+
+This is my first open source project, with Claude as the coder. I hope plenty of people find it useful. Requests and suggestions are welcome: open an issue or a pull request. The project will be updated now and then, when I feel like it or when a request calls for it.
+
+## What it shows
 
 | Chip or gauge | What it tells you | Click it to |
 |---|---|---|
@@ -64,17 +66,45 @@ Then type `/reload-plugins` (or restart Claude Code).
 
 **Requirements:** Claude Code with plugin UI support. Tested with Claude Code 2.1.319 and the VS Code extension 2.1.337, on Windows. The companion needs the VS Code panel or the desktop app (the terminal cannot draw it).
 
-## Settings
+## Customize everything
 
-Click **⚙** under the companion, or type `/statusband`. Every choice applies immediately and is saved.
+Nearly every part of the band can be changed. Click **⚙** under the companion, or type `/statusband`: every choice applies right away and is saved.
 
-- **Language:** English or Français. By default statusband follows Claude Code's `language` setting (French if it is set to French, English otherwise).
-- **Layout:** seven arrangements, each with a live preview.
-- **Companion:** eight characters, your own `.svg`, size, lively or calm animations, and an animation gallery to preview every mood.
+<table>
+<tr>
+<td width="40%"><img src="docs/settings.png" alt="The settings window, with a live preview of each layout"></td>
+<td>
+
+- **Layout:** 7 arrangements, each with a live preview.
+- **Style:** 5 chip styles, 9 gauge styles, 12 color palettes (one colorblind-friendly), gauge length.
+- **Companion:** 8 characters or your own `.svg`, 22 clothes, size, lively or calm animations, and a gallery of every mood.
 - **Display:** show or hide each chip and gauge.
-- **Widgets, Shortcuts, Plugins:** add extra chips, pin commands, turn plugins on or off.
-- **Style:** 12 color palettes (one colorblind-friendly), 9 gauge styles, 5 chip styles, gauge length.
-- **Claude panel (VS Code):** font, font size and background of the whole Claude panel. A backup of your VS Code settings is kept, with a one-click restore.
+- **Widgets:** 11 built in, plus any shell command of your own.
+- **Shortcuts and plugins:** pin any plugin command as a button, turn plugins on or off.
+- **Claude panel (VS Code):** font, font size and background of the whole panel, with a backup and one-click restore.
+- **Language:** English or Français. By default it follows Claude Code's `language` setting.
+
+</td>
+</tr>
+</table>
+
+### Styles
+
+<p align="center">
+  <img src="docs/styles.png" alt="The 5 chip styles, the 9 gauge styles and the 12 color palettes">
+</p>
+
+### Layouts
+
+<p align="center">
+  <img src="docs/layouts.png" alt="The seven layouts: chips, gauges on top, companion left, companion on top, companion center, card, one line">
+</p>
+
+### Widgets
+
+<p align="center">
+  <img src="docs/widgets.png" alt="Widgets: time, date, messages, tools, last turn, and two of your own (last commit, Node version)">
+</p>
 
 ## Meet the companions
 
