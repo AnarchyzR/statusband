@@ -148,7 +148,7 @@ export const EN: Record<string, string> = {
 
   // Fenêtre de réglages
   "Chaque choix s'applique tout de suite et reste enregistré.": 'Every choice applies right away and is saved.',
-  'Langue': 'Language',
+  'Langue :': 'Language:',
   'Français': 'Français',
   'English': 'English',
   'Mise en page': 'Layout',

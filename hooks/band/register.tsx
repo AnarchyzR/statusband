@@ -728,8 +728,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       // Réduire : un petit « − » discret au bout de la rangée de puces.
       const collapseBtn = <Button key="collapse" plain onPress={() => setCollapsed(true)}><Text dimColor>−</Text></Button>
       const chipRow = (
-        <Box flexDirection="row" alignItems="center">
-          <Box flexDirection="row" flexWrap="wrap" gap={chipStyle === 'discret' ? 2 : 1} flexGrow={1} alignItems="center">{chipLine(chipStyle, items)}</Box>
+        <Box flexDirection="row" flexWrap="nowrap" alignItems="flex-start">
+          <Box flexDirection="row" flexWrap="wrap" gap={chipStyle === 'discret' ? 2 : 1} flexGrow={1} flexShrink={1} alignItems="center">{chipLine(chipStyle, items)}</Box>
           <Box flexShrink={0}>{collapseBtn}</Box>
         </Box>
       )
@@ -757,19 +757,20 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
             {barCol}
           </Box>
         ) : layout === 'centre' ? (
-          <Box key="main" flexDirection="row" gap={3} alignItems="center">
+          <Box key="main" flexDirection="row" flexWrap="nowrap" gap={3} alignItems="center">
             <Box flexDirection="column" flexGrow={1} flexShrink={1}>{chipRow}</Box>
             {avatarCol}
             <Box flexDirection="column" flexGrow={1}>{barCol}</Box>
           </Box>
         ) : layout === 'gauche' ? (
-          <Box key="main" flexDirection="row" gap={3}>
+          <Box key="main" flexDirection="row" flexWrap="nowrap" gap={3}>
             {avatarCol}
-            <Box flexDirection="column" flexGrow={1}>{chipRow}{barCol}</Box>
+            <Box flexDirection="column" flexGrow={1} flexShrink={1}>{chipRow}{barCol}</Box>
           </Box>
         ) : (
-          <Box key="main" flexDirection="row" gap={3}>
-            <Box flexDirection="column" flexGrow={1}>
+          // La colonne des puces rétrécit (les puces passent à la ligne) au lieu de pousser le compagnon dessous.
+          <Box key="main" flexDirection="row" flexWrap="nowrap" gap={3}>
+            <Box flexDirection="column" flexGrow={1} flexShrink={1}>
               {layout === 'jauges' ? [<Box key="b">{barCol}</Box>, <Box key="c">{chipRow}</Box>] : [<Box key="c">{chipRow}</Box>, <Box key="b">{barCol}</Box>]}
             </Box>
             {avatarCol}
@@ -962,7 +963,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                 <Text bold>statusband</Text>
                 <Text dimColor>{L("Chaque choix s'applique tout de suite et reste enregistré.")}</Text>
                 <Box flexDirection="row" gap={1} alignItems="center">
-                  <Text dimColor>{L('Langue')} :</Text>
+                  <Text dimColor>{L('Langue :')}</Text>
                   {opt('lang-fr', 'Français', lang === 'fr', () => setPref('lang', 'fr'))}
                   {opt('lang-en', 'English', lang === 'en', () => setPref('lang', 'en'))}
                 </Box>

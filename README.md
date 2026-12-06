@@ -23,6 +23,10 @@
   <img src="docs/companion.gif" width="200" alt="The companion: says hello, thinks, types, browses the web, looks things up, runs commands, gets stuck, celebrates and falls asleep">
 </p>
 
+<p align="center">
+  <img src="docs/band.png" width="720" alt="The band in VS Code: model, advisor, permissions, project and branch, cost, activity, context and usage gauges, with the companion asleep">
+</p>
+
 ---
 
 ## Why

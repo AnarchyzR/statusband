@@ -23,6 +23,10 @@
   <img src="docs/companion.gif" width="200" alt="Le compagnon : il dit bonjour, réfléchit, tape au clavier, va sur le web, cherche à la loupe, lance des commandes, galère, fait la fête et s'endort">
 </p>
 
+<p align="center">
+  <img src="docs/band.png" width="720" alt="La barre dans VS Code : modèle, conseiller, permissions, projet et branche, coût, activité, jauges de contexte et d'usage, compagnon endormi">
+</p>
+
 ---
 
 ## Pourquoi
