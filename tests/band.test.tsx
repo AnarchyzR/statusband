@@ -708,3 +708,35 @@ test('fenêtre de réglages : un `claude plugin list` lent ne la laisse plus vid
     CLI_LIST = null
   }
 })
+
+test('fenêtre de réglages : un skill ou un plugin cliqué change tout de suite, sans attendre la relecture', { timeoutMs: 30000 }, async ($: any, on: any) => {
+  const { written, clock } = await setup($, on, VSCODE, false, true)
+  written.set('C:/Users/u/.claude/settings.json', JSON.stringify({ enabledPlugins: { 'lent@dir': true } }))
+  written.set('C:/Users/u/.claude/skills/mine/SKILL.md', '---\nname: mine\n---')
+  CLI_LIST = JSON.stringify([{ id: 'lent@dir', enabled: true, scope: 'user' }])
+  CLI_SLOW_MS = 4000
+  try {
+    const pane = await $.ui.mount({
+      plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
+      props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    })
+    for (const c of ['plugins', 'skills']) await pane.press({ key: `fold-c-${c}` })
+    await clock.advance(CLI_SLOW_MS) // première lecture terminée
+    const label = async (key: string) => ((await pane.find({ key })) as { props?: { label?: string } } | undefined)?.props?.label
+    expect('skill avant ' + (await label('skillbtn-mine'))).toMatch(/^skill avant (Actif|On)$/)
+    // La relecture qui suit chaque clic est lente (4 s simulées, pas encore écoulées) : l'état cliqué est déjà affiché.
+    await clock.advance(31000) // liste des plugins plus en mémoire (30 s) : la relecture relance `claude plugin list`
+    await pane.press({ key: 'skillbtn-mine' })
+    expect('skill coupé ' + (await label('skillbtn-mine'))).toMatch(/^skill coupé (Coupé|Off)$/)
+    await pane.press({ key: 'plugin-lent@dir' })
+    expect('plugin coupé ' + (await label('plugin-lent@dir'))).toMatch(/^plugin coupé (Coupé|Off)$/)
+    await pane.press({ key: 'skillbtn-mine' })
+    expect('skill réactivé ' + (await label('skillbtn-mine'))).toMatch(/^skill réactivé (Actif|On)$/)
+    await clock.advance(3 * CLI_SLOW_MS) // les relectures se terminent : rien ne revient en arrière
+    expect('skill après ' + (await label('skillbtn-mine'))).toMatch(/^skill après (Actif|On)$/)
+    await pane.unmount()
+  } finally {
+    CLI_SLOW_MS = 0
+    CLI_LIST = null
+  }
+})

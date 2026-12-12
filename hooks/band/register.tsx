@@ -222,8 +222,8 @@ const skillIsOn = (o: Record<string, string>, n: string) => isPluginSkill(n) || 
 const skillList = (o: Record<string, string>, found: string[]) => [...new Set([...found, ...Object.keys(o).filter(k => !isPluginSkill(k) && !found.some(n => overrideKey(o, n) === k))])]
 
 // Tout ce qu'il faut pour lister les skills : réglages (skillOverrides), plugins (CLI ou installed_plugins.json) et skills trouvés sur le disque.
-async function skillScan($: EngineInterface, userEnabled: Record<string, boolean>) {
-  const cwdNow = (await $.session.cwd().catch(() => '')) as string
+// skillOverrides des réglages utilisateur, puis projet et local (le dernier l'emporte) : trois petits fichiers, lus vite.
+async function readOverrides($: EngineInterface, cwdNow: string): Promise<Record<string, string>> {
   const overrides: Record<string, string> = {}
   for (const f of [`${await claudeDir($)}/settings.json`, ...(cwdNow ? [`${cwdNow}/.claude/settings.json`, `${cwdNow}/.claude/settings.local.json`] : [])]) {
     try {
@@ -232,6 +232,12 @@ async function skillScan($: EngineInterface, userEnabled: Record<string, boolean
       // fichier absent ou illisible : sans effet
     }
   }
+  return overrides
+}
+
+async function skillScan($: EngineInterface, userEnabled: Record<string, boolean>) {
+  const cwdNow = (await $.session.cwd().catch(() => '')) as string
+  const overrides = await readOverrides($, cwdNow)
   const cli = await pluginList($)
   const roots: { key: string; path: string }[] = []
   if (cli) {
@@ -740,6 +746,13 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           const msg = change(data)
           await $.fs.write(path, `${JSON.stringify(data, null, 2)}
 `)
+          // Le nouvel état s'affiche tout de suite (skills coupés ou actifs, plugins activés ou non) ; la lecture complète suit et le confirme.
+          const cwdNow = (await $.session.cwd().catch(() => '')) as string
+          const overrides = await readOverrides($, cwdNow)
+          const on = (data.enabledPlugins ?? {}) as Record<string, boolean>
+          await update($, catalog, c => (c ? { ...c, overrides, cli: c.cli?.map(p => (p.id in on ? { ...p, enabled: on[p.id] !== false } : p)) ?? null } : c))
+          const names = skillList(overrides, Object.keys((await read($, catalog).catch(() => null))?.files ?? {}))
+          if (names.length > 0) skillCount = { on: names.filter(n => skillIsOn(overrides, n)).length, off: names.filter(n => !skillIsOn(overrides, n)).length }
           $.ui.toast(msg)
           await update($, ui, x => ({ ...x }))
           void scanCatalog($).catch(() => undefined) // plugins et skills relus pour la fenêtre de réglages
