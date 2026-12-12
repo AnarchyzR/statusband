@@ -42,7 +42,7 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
     return { deny: 'missing' } as never
   })
   // Un avatar perso déposé par l'utilisateur.
-  on('fs.list', ($: any, e: any) => ({ value: String(e.path).split('\\').join('/').match(/statusband\/avatars|mes-avatars/) ? ['etoile.svg', 'LISEZMOI.txt'] : [] }) as never)
+  on('fs.list', ($: any, e: any) => ({ value: String(e.path).split('\\').join('/').match(/statusband\/avatars|mes-avatars/) ? ['etoile.svg', 'LISEZMOI.txt'] : String(e.path).split('\\').join('/').endsWith('/p/caveman/skills') ? ['caveman', 'README.md'] : String(e.path).split('\\').join('/').endsWith('/.claude/skills') ? ['mine', 'manuel'] : [] }) as never)
   on('fs.exists', ($: any, e: any) => ({ value: written.has(String(e.path).split('\\').join('/')) }) as never)
   on('fs.write', ($: any, e: any) => {
     written.set(String(e.path).split('\\').join('/'), e.content ?? e.text)
@@ -89,6 +89,11 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
     let stdout = 'main\n'
     if (cmd.includes('"status"')) stdout = '## main...origin/main [ahead 1, behind 3]\n M a.lua\n?? b.lua\n'
     if (cmd.includes('for-each-ref')) stdout = 'main\ndev\nfeature/x\n'
+    if (cmd.includes('"plugin","list"') && CLI_LIST !== null) stdout = CLI_LIST
+    if (cmd.includes('"plugin","update"')) {
+      calls.push('update-ran')
+      if (!UPDATE_BREAKS && CLI_LIST !== null && HTTP_LATEST !== null) CLI_LIST = CLI_LIST.replace(/"version":"[^"]+"/, `"version":"${HTTP_LATEST}"`)
+    }
     if (cmd.includes('"switch"')) calls.push(`git:${cmd}`)
     if (cmd.includes('"echo","salut"')) calls.push('widget:hello')
     // Boîtes de dialogue Windows (PowerShell) et ouverture dans VS Code.
@@ -99,9 +104,11 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
     const bad = cmd.includes('"switch","bad"')
     return { value: { exitCode: bad ? 1 : 0, stdout, stderr: bad ? 'error: pathspec' : '' } } as never
   })
+  // GitHub : le plugin.json du dépôt (null = injoignable).
+  on('http.fetch', ($: any, e: any) => (HTTP_LATEST === null || !JSON.stringify(e).includes('raw.githubusercontent.com/AnarchyzR/statusband/main/.claude-plugin/plugin.json') ? { deny: 'offline' } : { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ version: HTTP_LATEST }) } }) as never)
   on('session.start', ($: any, e: any) => ({ cwd: e.cwd }))
   // Réponses de base sous les hooks du plugin : un message, un outil (qui échoue si la commande est « rate »), la fin du tour.
-  on('tool.call', ($: any, e: any) => (e.command === 'rate' ? { deny: 'test : échec' } : { result: 'ok' }) as never)
+  on('tool.call', ($: any, e: any) => (e.command === 'rate' ? { deny: 'test : échec' } : e.command === 'boom' ? { isError: true, result: 'erreur' } : { result: 'ok' }) as never)
   on('turn.complete', () => ({ text: '' }) as never)
   await $.session.start({ cwd: 'C:/Users/u/demo', surface: null } as never)
   return { calls, written }
@@ -116,7 +123,7 @@ test('le tableau de bord affiche tout, sur VS Code et dans le terminal', async (
       ['modèle', /Opus 5\.5/], ['effort', /XHigh/], ['dossier', /demo/], ['branche', /main/], ['modifs', /● 2/], ['avance', /↑1/], ['retard', /↓3/], ['bourse', /\$1\.00/],
       ['ctx', /^\s*12%$/], ['tokens', /24k \/ 200k/], ['5h', /^\s*9%$/], ['5h reste', /4h21/],
       ['7j', /^\s*86%$/], ['7j reste', /2h51/], ['crâne', /💀/],
-      ['advisor', /Sonnet 5\.5/], ['ponytail', /^Full$/], ['coût', /\$1\.00/],
+      ['advisor', /Sonnet 5\.5/], ['ponytail', /^Full ▾$/], ['coût', /\$1\.00/],
       ['cache clair', /Actif · 58min/], ['compacter', /Compacter/],
     ] as const) {
       expect(`${surface} ${label}: ${await found(ui, { type: 'Text', text })}`).toBe(`${surface} ${label}: true`)
@@ -146,9 +153,8 @@ test('les clics : compacter, ponytail, advisor', async ($: any, on: any) => {
   for (const id of ['off', 'sonnet', 'opus', 'fable']) expect(`${id}: ${await found(ui, { key: `adv-${id}` })}`).toBe(`${id}: true`)
   await ui.press({ key: 'adv-opus' })
   expect(calls.filter(c => c.includes('"command":"advisor"') && c.includes('"args":"opus"')).length).toBe(1)
-  expect(await found(ui, { key: 'adv-opus' })).toBe(false) // le menu se referme
+  expect(await found(ui, { key: 'adv-opus' })).toBe(true) // le menu reste ouvert
   // Au démarrage : Off retire advisorModel de settings.json, sans toucher au reste.
-  await ui.press({ key: 'advisormenu' })
   await ui.press({ key: 'advdefault-off' })
   const saved = JSON.parse(written.get('C:/Users/u/.claude/settings.json') ?? '{}')
   expect('advisorModel' in saved).toBe(false)
@@ -243,8 +249,10 @@ test('compacter : repli sur /compact quand session.compact est indisponible (pan
   const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
   await ui.press({ key: 'compact' })
   expect(calls).not.toContain('compact')
-  expect(calls).toContain('fill:/compact')
-  expect(calls.some(c => c.startsWith('toast:« /compact » est prêt'))).toBe(true)
+  // D'abord la commande /compact (en file), pas besoin d'appuyer sur Entrée.
+  expect(calls.filter(c => c.includes('"command":"compact"')).length).toBe(1)
+  expect(calls).not.toContain('fill:/compact')
+  expect(calls.some(c => c.startsWith('toast:Compactage lancé'))).toBe(true)
   await ui.unmount()
 })
 
@@ -272,19 +280,17 @@ test('valeurs cliquables : modèle, effort, coût', async ($: any, on: any) => {
   expect(await found(ui, { type: 'Text', text: /vide le cache/ })).toBe(true)
   await ui.press({ key: 'model-sonnet' })
   expect(calls.filter(c => c.includes('"command":"model"') && c.includes('"args":"sonnet"')).length).toBe(1)
-  expect(await found(ui, { key: 'model-sonnet' })).toBe(false)
+  expect(await found(ui, { key: 'model-sonnet' })).toBe(true) // le menu reste ouvert
   // Effort : 5 niveaux, un clic lance /effort.
-  await ui.press({ key: 'modelmenu' })
   for (const l of ['low', 'medium', 'high', 'xhigh', 'max']) expect(`${l}: ${await found(ui, { key: `effort-${l}` })}`).toBe(`${l}: true`)
   await ui.press({ key: 'effort-high' })
   expect(calls.filter(c => c.includes('"command":"effort"') && c.includes('"args":"high"')).length).toBe(1)
   // /effort et /advisor « pour cette session » n'écrivent pas settings.json : la puce suit la commande.
-  await ui.press({ key: 'modelmenu' })
   await ui.press({ key: 'effort-low' })
-  expect(await found(ui, { type: 'Text', text: /^Low$/ })).toBe(true)
+  expect(await found(ui, { type: 'Text', text: /Low ▾$/ })).toBe(true)
   await ui.press({ key: 'advisormenu' })
   await ui.press({ key: 'adv-off' })
-  expect(await found(ui, { type: 'Text', text: /^Off$/ })).toBe(true)
+  expect(await found(ui, { type: 'Text', text: /^Off ▾$/ })).toBe(true)
   // Coût : l'explication.
   await ui.press({ key: 'costmenu' })
   expect(await found(ui, { type: 'Text', text: /ce que ça vaudrait/ })).toBe(true)
@@ -341,6 +347,15 @@ test("l'avatar change d'humeur selon la session : réflexion, travail, galère, 
 
   await $.tool.call({ tool: 'Bash', command: 'rate' } as never)
   expect(await label(WORKING)).toContain('ça coince')
+  // Voyant : 3 erreurs d'outil d'affilée -> alerte « demander à Opus » ; un succès la remet à zéro.
+  const alert = async () => { const u = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND }); const r = await found(u, { type: 'Text', text: /Ça coince : 3 erreurs/ }); await u.unmount(); return r }
+  expect(await alert()).toBe(false)
+  for (let i = 0; i < 2; i++) await $.tool.call({ tool: 'Bash', command: 'boom' } as never)
+  expect(await alert()).toBe(false) // 2 seulement ; un refus de permission (« rate ») ne compte pas
+  await $.tool.call({ tool: 'Bash', command: 'boom' } as never)
+  expect(await alert()).toBe(true)
+  await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+  expect(await alert()).toBe(false)
 
   await $.turn.complete({ answer: '', durationMs: 1000 } as never)
   expect(await label(BAND)).toContain('terminé') // fin de tour : il fête, bâille, s'endort
@@ -363,6 +378,7 @@ test('réglages dans une fenêtre à part (pane) : ⚙ Personnaliser l’ouvre, 
     plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
     props: { title: 'Réglages · statusband', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
+  for (const c of ['layout', 'style', 'avatar', 'editor', 'widgets', 'pins', 'plugins', 'skills']) await pane.press({ key: `fold-c-${c}` }) // cartes repliées par défaut
   for (const key of ['show-cost', 'scale-l', 'layout-fiche', 'avatar-robot', 'reset-all', 'closepane']) {
     expect(`${key}: ${await found(pane, { key })}`).toBe(`${key}: true`)
   }
@@ -450,14 +466,33 @@ test('réglages dans une fenêtre à part (pane) : ⚙ Personnaliser l’ouvre, 
 })
 
 
+// Réponse simulée de `claude plugin list --json` (null = commande absente : repli sur settings.json).
+let CLI_LIST: string | null = null
+let HTTP_LATEST: string | null = null // version publiée sur GitHub, simulée
+let UPDATE_BREAKS = false // `claude plugin update` ne change rien
+
 test('raccourcis, widgets perso et Caveman', async ($: any, on: any) => {
   const { calls, written } = await setup($, on, undefined, false, true)
   written.set('C:/Users/u/.claude/settings.json', JSON.stringify({ enabledPlugins: { 'caveman@dir': true } }))
+  // Skills lus sur le disque : le dossier avec un SKILL.md compte, README.md non.
+  written.set('C:/Users/u/.claude/plugins/installed_plugins.json', JSON.stringify({ plugins: { 'caveman@dir': [{ installPath: 'C:\\p\\caveman' }] } }))
+  written.set('C:/p/caveman/.claude-plugin/plugin.json', JSON.stringify({ name: 'caveman', author: { name: 'Jane Doe' } }))
+  written.set('C:/p/caveman/skills/caveman/SKILL.md', '---\nname: caveman\n---')
+  written.set('C:/Users/u/.claude/skills/mine/SKILL.md', '---\nname: mine\n---')
+  written.set('C:/Users/u/.claude/skills/manuel/SKILL.md', '---\nname: manuel\ndisable-model-invocation: true\n---')
+  CLI_LIST = JSON.stringify([
+    { id: 'caveman@dir', enabled: true, scope: 'user', installPath: 'C:\\p\\caveman' },
+    { id: 'bad@dir', enabled: true, scope: 'user', errors: ['Plugin "bad" has a corrupt manifest file'] },
+    { id: 'cfg@dir', enabled: true, scope: 'user', hasUserConfig: true, notes: ['2 userConfig options not yet set'] },
+    { id: 'off@dir', enabled: false, scope: 'user' },
+    { id: 'org@synced', enabled: true, scope: 'synced', requiredByOrganization: true },
+  ])
   const band = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
   const pane = await $.ui.mount({
     plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
     props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
+  for (const c of ['layout', 'style', 'avatar', 'editor', 'widgets', 'pins', 'plugins', 'skills']) await pane.press({ key: `fold-c-${c}` }) // cartes repliées par défaut
   // Les commandes de Claude Code ne sont pas proposées, celles des plugins oui.
   expect(await found(pane, { key: 'pin-model' })).toBe(false)
   await pane.press({ key: 'pin-caveman:caveman' })
@@ -474,6 +509,27 @@ test('raccourcis, widgets perso et Caveman', async ($: any, on: any) => {
   await band.press({ key: 'cave-off' })
   expect(calls).toContain('submit:normal answers')
   expect(await found(band, { type: 'Text', text: /^Off$/ })).toBe(true)
+  // Skills : couper puis réactiver écrit (puis retire) skillOverrides dans settings.json.
+  expect(await found(pane, { key: 'skillbtn-caveman:README.md' })).toBe(false)
+  expect(await found(pane, { key: 'skillbtn-caveman:caveman' })).toBe(false) // skill de plugin : se coupe avec son plugin, pas par skillOverrides
+  // Plugins lus par `claude plugin list --json` : erreur et config manquante expliquées, plugin exigé par l'organisation sans bouton.
+  await pane.press({ key: 'skillsrefresh' })
+  expect('corrupt ' + (await found(pane, { type: 'Text', text: /corrupt manifest/ }))).toBe('corrupt true')
+  expect('cfg ' + (await found(pane, { type: 'Text', text: /not yet set/ }))).toBe('cfg true')
+  expect('bad ' + (await found(pane, { key: 'plugin-bad@dir' }))).toBe('bad true')
+  expect(await found(pane, { key: 'plugin-org@synced' })).toBe(false)
+  expect('btn ' + (await found(pane, { key: 'skillbtn-manuel' }))).toBe('btn true')
+  expect('auteur ' + (await found(pane, { type: 'Text', text: /(by|par) Jane Doe/ }))).toBe('auteur true') // plugin et skill de plugin : auteur du plugin.json
+  expect('manuel ' + (await found(pane, { type: 'Text', text: /you only|toi seul/ }))).toBe('manuel true') // skill « manuel » : disable-model-invocation
+  // Puce « Skills » de la barre : ajoutée depuis les réglages, elle montre le nombre de skills actifs et ouvre les réglages.
+  await pane.press({ key: 'widget-skills' })
+  expect('puce ' + (await found(band, { key: 'skillsmenu' }))).toBe('puce true')
+  expect('nombre ' + (await found(band, { type: 'Text', text: /^\d+ (actifs|active)$/ }))).toBe('nombre true')
+  CLI_LIST = null
+  await pane.press({ key: 'skillbtn-mine' })
+  expect(JSON.parse(written.get('C:/Users/u/.claude/settings.json')!).skillOverrides).toEqual({ mine: 'off' })
+  await pane.press({ key: 'skillbtn-mine' })
+  expect(JSON.parse(written.get('C:/Users/u/.claude/settings.json')!).skillOverrides).toBeUndefined()
   await pane.unmount()
   await band.unmount()
 })
@@ -486,9 +542,11 @@ test("langue : anglais sans réglage « language », français d'un clic", async
     plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
     props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
-  for (const text of [/Active · 58min/, /⟲ Compact$/, /Sonnet 5\.5 · 2 models/]) expect(`${text}: ${await found(band, { type: 'Text', text })}`).toBe(`${text}: true`)
+  for (const c of ['layout', 'style', 'avatar', 'editor', 'widgets', 'pins', 'plugins', 'skills']) await pane.press({ key: `fold-c-${c}` }) // cartes repliées par défaut
+  for (const text of [/Active · 58min/, /⟲ Compact$/, /Sonnet 5\.5 ▾/]) expect(`${text}: ${await found(band, { type: 'Text', text })}`).toBe(`${text}: true`)
   expect(JSON.stringify(await band.find({ type: 'Svg' }))).toContain('saying hello')
-  for (const text of [/^Layout$/, /^WARDROBE$/, /^Every choice applies right away/]) expect(`${text}: ${await found(pane, { type: 'Text', text })}`).toBe(`${text}: true`)
+  expect(JSON.stringify(await pane.find({ key: 'fold-c-layout' }))).toContain('Layout') // carte repliable : son titre est dans le bouton
+  for (const text of [/^WARDROBE$/, /^Every choice applies right away/]) expect(`${text}: ${await found(pane, { type: 'Text', text })}`).toBe(`${text}: true`)
   // Tout ce qui s'affiche en anglais (fenêtre, barre et chacun de ses menus) : aucun reste de français.
   const texts = (node: any): string[] => node === undefined || node === null ? [] : [
     ...['text', 'label', 'alt', 'title'].map(k => (k === 'text' ? node.text : node.props?.[k])).filter((v: unknown) => typeof v === 'string'),
@@ -506,7 +564,51 @@ test("langue : anglais sans réglage « language », français d'un clic", async
   // Un clic sur Français : la barre et la fenêtre changent de langue.
   await pane.press({ key: 'lang-fr' })
   expect(await found(band, { type: 'Text', text: /Actif · 58min/ })).toBe(true)
-  expect(await found(pane, { type: 'Text', text: /^Mise en page$/ })).toBe(true)
+  expect(JSON.stringify(await pane.find({ key: 'fold-c-layout' }))).toContain('Mise en page')
+  await pane.unmount()
+  await band.unmount()
+})
+
+test("usage.json : copie des limites 5 h / 7 j écrite sans token, pour les autres outils", async ($: any, on: any) => {
+  const { written } = await setup($, on)
+  await $.prompt.submit({ text: "go", origin: { kind: "user" } } as never)
+  await $.tool.call({ tool: "Bash", command: "ls" } as never)
+  const f = JSON.parse(written.get("C:/Users/u/.claude/statusband/usage.json") ?? "{}")
+  expect(f.usage.rateLimits.map((l: { kind: string; percentUsed: number }) => [l.kind, l.percentUsed])).toEqual([["five_hour", 9], ["seven_day", 86]])
+  expect(typeof f.updatedAt).toBe("number")
+})
+
+test('mise à jour : nouvelle version sur GitHub, puce, bouton, vérification du résultat', async ($: any, on: any) => {
+  const { calls } = await setup($, on, VSCODE, false, true)
+  CLI_LIST = JSON.stringify([{ id: 'statusband@statusband', enabled: true, scope: 'user', version: '1.1.0' }])
+  const band = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  const pane = await $.ui.mount({
+    plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
+    props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  // À jour : aucune puce.
+  HTTP_LATEST = '1.1.0'
+  await pane.press({ key: 'updcheck' })
+  expect('à jour ' + (await found(band, { key: 'updatebtn' }))).toBe('à jour false')
+  // Une version plus récente : la puce apparaît, un clic installe, le résultat est vérifié.
+  HTTP_LATEST = '1.2.0'
+  await pane.press({ key: 'updcheck' })
+  expect('puce ' + (await found(band, { key: 'updatebtn' }))).toBe('puce true')
+  await band.press({ key: 'updatebtn' })
+  expect(calls).toContain('update-ran')
+  expect('ok ' + (await found(band, { type: 'Text', text: /1\.2\.0 (installé|installed), (aucune erreur|no error)/ }))).toBe('ok true')
+  // La mise à jour ne change rien : on le dit au lieu d'annoncer un succès.
+  HTTP_LATEST = '1.3.0'
+  UPDATE_BREAKS = true
+  await pane.press({ key: 'updcheck' })
+  await band.press({ key: 'updatebtn' })
+  expect('échec ' + (await found(band, { type: 'Text', text: /(Échec|Failed)/ }))).toBe('échec true')
+  // GitHub injoignable : on ne dit rien.
+  HTTP_LATEST = null
+  UPDATE_BREAKS = false
+  await pane.press({ key: 'updcheck' })
+  expect('rien ' + (await found(band, { key: 'updatebtn' }))).toBe('rien false')
+  CLI_LIST = null
   await pane.unmount()
   await band.unmount()
 })

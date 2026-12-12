@@ -23,11 +23,11 @@ const ui = atom({ plugin: 'statusband', key: 'ui' } as const, { menu: '', palett
 // Début de la session (pour le widget « durée »).
 const t0 = atom({ plugin: 'statusband', key: 't0' } as const, 0)
 // Compteurs de la session pour les widgets : messages, outils, erreurs, durée du dernier tour.
-const STATS0 = { turns: 0, tools: 0, errors: 0, turnStart: 0, lastTurnMs: 0 }
+const STATS0 = { turns: 0, tools: 0, errors: 0, streak: 0, turnStart: 0, lastTurnMs: 0 }
 const stats = atom({ plugin: 'statusband', key: 'stats' } as const, STATS0)
 const count = ($: EngineInterface, f: (x: typeof STATS0) => typeof STATS0) => update($, stats, x => f({ ...STATS0, ...x })).catch(() => undefined)
 // Choix « pour cette session seulement » (/effort, /advisor) : ils n'écrivent pas settings.json, on les retient au passage de la commande.
-const chosen = atom({ plugin: 'statusband', key: 'chosen' } as const, { effort: '', advisor: '', caveman: '' })
+const chosen = atom({ plugin: 'statusband', key: 'chosen' } as const, { effort: '', advisor: '', caveman: '', model: '', ponytail: '' })
 // Dernière sortie de chaque widget perso (lancés hors rendu : au début de session et après chaque tour).
 const outputs = atom({ plugin: 'statusband', key: 'outputs' } as const, {} as Record<string, string>)
 const mood = atom({ plugin: 'statusband', key: 'mood' } as const, { state: 'hello' as Mood, errors: 0 })
@@ -45,6 +45,213 @@ type Options = { readonly [field: string]: unknown }
 // Windows sets USERPROFILE, not HOME.
 const home = async ($: EngineInterface) => (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
 const claudeDir = async ($: EngineInterface) => (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${await home($)}/.claude`
+
+// Plugins : `claude plugin list --json` (source officielle, ~1,3 s) gardé 30 s ; sinon null et on lit settings.json.
+type PlugInfo = { id: string; enabled: boolean; scope?: string; installPath?: string; hasUserConfig?: boolean; requiredByOrganization?: boolean; errors?: string[]; notes?: string[] }
+let plugCache: { at: number; list: PlugInfo[] | null } | null = null
+async function pluginList($: EngineInterface, force = false): Promise<PlugInfo[] | null> {
+  const now = await $.clock.now()
+  if (!force && plugCache && now - plugCache.at < 30000) return plugCache.list
+  const windows = (await $.env.get('APPDATA')) !== undefined
+  let list: PlugInfo[] | null = null
+  try {
+    const done = await $.process.run(windows ? ['cmd', '/c', 'claude', 'plugin', 'list', '--json'] : ['claude', 'plugin', 'list', '--json'], { timeoutMs: 8000 })
+    const got: unknown = done.exitCode === 0 ? JSON.parse(done.stdout) : null
+    if (Array.isArray(got)) list = got.filter((x): x is PlugInfo => typeof (x as PlugInfo)?.id === 'string')
+  } catch {
+    // claude introuvable ou trop lent : repli sur settings.json
+  }
+  plugCache = { at: now, list }
+  return list
+}
+
+// Mise à jour du plugin : on lit un seul fichier public (le plugin.json du dépôt GitHub), rien n'est envoyé. Au plus une fois toutes les 6 h ; désactivable dans les réglages.
+const REPO_MANIFEST = 'https://raw.githubusercontent.com/AnarchyzR/statusband/main/.claude-plugin/plugin.json'
+type Upd = { current: string; latest: string; state: 'new' | 'busy' | 'done' | 'err'; msg: string }
+let upd: Upd | null = null
+const isNewer = (a: string, b: string) => {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
+  return false
+}
+const ownVersion = async ($: EngineInterface, force = false) => (await pluginList($, force))?.find(p => p.id.startsWith('statusband@'))?.version ?? ''
+// Renvoie '' si la vérification a abouti (nouvelle version ou non), sinon la raison de l'échec.
+async function checkUpdate($: EngineInterface, force = false): Promise<string> {
+  if (String(await $.store.get('updcheck').catch(() => '')) === 'off') {
+    upd = null
+    return ''
+  }
+  const now = await $.clock.now()
+  if (!force && now - (Number(await $.store.get('updat').catch(() => 0)) || 0) < 6 * 3600000) return ''
+  await $.store.set('updat', String(now)) // même si ça échoue : pas de nouvel essai avant 6 h
+  try {
+    const url = ((await $.store.get('updurl').catch(() => '')) as string | undefined) || REPO_MANIFEST // « updurl » : pour tester avec un faux serveur
+    const r = await $.http.fetch(url, { timeoutMs: 5000 })
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    const latest = String(JSON.parse(r.text).version ?? '')
+    const current = await ownVersion($, force)
+    upd = /^\d+\.\d+\.\d+$/.test(latest) && current !== '' && isNewer(latest, current) ? { current, latest, state: 'new', msg: '' } : null
+    return ''
+  } catch (err) {
+    upd = null // hors ligne ou GitHub injoignable : la barre ne dit rien (seul « Vérifier maintenant » explique)
+    return String(err).slice(0, 90)
+  }
+}
+// Installe la nouvelle version (marketplace puis plugin), relit `claude plugin list` pour vérifier la version et l'absence d'erreur, puis demande le rechargement.
+async function runUpdate($: EngineInterface, L: (s: string, ...a: unknown[]) => string, redraw: () => unknown): Promise<void> {
+  if (!upd || upd.state === 'busy') return
+  const target = upd.latest
+  upd = { ...upd, state: 'busy', msg: '' }
+  await redraw()
+  const windows = (await $.env.get('APPDATA')) !== undefined
+  const run = (args: string[]) => $.process.run(windows ? ['cmd', '/c', 'claude', ...args] : ['claude', ...args], { timeoutMs: 90000 })
+  let why = ''
+  try {
+    await run(['plugin', 'marketplace', 'update', 'statusband'])
+    const done = await run(['plugin', 'update', 'statusband@statusband'])
+    if (done.exitCode !== 0) why = (done.stderr || done.stdout).trim().slice(0, 100)
+    const me = (await pluginList($, true))?.find(p => p.id.startsWith('statusband@'))
+    if (why === '') why = !me ? L('plugin introuvable après la mise à jour') : me.version !== target ? L('version {0} au lieu de {1}', me.version, target) : (me.errors?.[0] ?? '')
+  } catch (err) {
+    why = String(err).slice(0, 100)
+  }
+  if (why !== '') {
+    upd = { current: upd.current, latest: target, state: 'err', msg: why }
+    $.ui.toast(L('Mise à jour échouée : {0}', why))
+  } else {
+    let msg = ''
+    try {
+      await $.command.run({ command: 'reload-plugins' })
+    } catch {
+      msg = 'manual'
+    }
+    upd = { current: target, latest: target, state: 'done', msg }
+    $.ui.toast(msg === 'manual' ? L('statusband {0} installé, aucune erreur : tape /reload-plugins', target) : L('statusband {0} installé, aucune erreur : rechargement…', target))
+  }
+  await redraw()
+}
+
+// Auteur d'un plugin : champ « author » (texte ou { name }) de son .claude-plugin/plugin.json. Vide si absent.
+async function authorOf($: EngineInterface, root: string): Promise<string> {
+  try {
+    const a = (JSON.parse(await $.fs.read(`${root.split('\\').join('/')}/.claude-plugin/plugin.json`)) as { author?: unknown }).author
+    return (typeof a === 'string' ? a : String((a as { name?: unknown } | undefined)?.name ?? '')).trim()
+  } catch {
+    return ''
+  }
+}
+
+// Skills lus sur le disque : la liste de commandes de Claude Code mélange commandes et skills.
+// Renvoie « nom -> chemin du SKILL.md » : plugins activés (« plugin:skill »), skills perso (~/.claude/skills) et skills du projet. Limite : le nom vient du dossier, pas du « name: » du SKILL.md.
+async function diskSkills($: EngineInterface, plugins: { key: string; path: string }[], cwd: string): Promise<{ files: Record<string, string>; authors: Record<string, string> }> {
+  const dir = await claudeDir($)
+  const ls = async (base: string): Promise<string[]> => {
+    try {
+      const got: unknown = await $.fs.list(base)
+      return (Array.isArray(got) ? got : []).map(x => (typeof x === 'string' ? x : String((x as { name?: unknown }).name ?? ''))).map(n => n.split(/[\\/]/).pop() ?? '').filter(n => n !== '')
+    } catch {
+      return []
+    }
+  }
+  const skillsIn = async (base: string): Promise<string[]> => {
+    const names = await ls(base)
+    const ok: string[] = []
+    for (const n of names) if (await $.fs.exists(`${base}/${n}/SKILL.md`).catch(() => false)) ok.push(n)
+    return ok
+  }
+  const out: Record<string, string> = {}
+  const authors: Record<string, string> = {} // nom du plugin -> auteur
+  const json = async (f: string): Promise<{ name?: string; skills?: unknown } | null> => {
+    try {
+      return JSON.parse(await $.fs.read(f))
+    } catch {
+      return null
+    }
+  }
+  const inDir = async (prefix: string, base: string) => {
+    for (const n of await skillsIn(base)) out[`${prefix}${n}`] ??= `${base}/${n}/SKILL.md`
+  }
+  // Un plugin : « plugin:skill » pour chaque dossier skills/ (ou chemin « skills » de plugin.json), et le SKILL.md posé à sa racine.
+  const fromPlugin = async (root: string, fallback: string) => {
+    const pname = (await json(`${root}/.claude-plugin/plugin.json`))?.name ?? fallback
+    authors[pname] = await authorOf($, root)
+    const declared = [(await json(`${root}/.claude-plugin/plugin.json`))?.skills].flat().filter((x): x is string => typeof x === 'string')
+    if (await $.fs.exists(`${root}/SKILL.md`).catch(() => false)) out[`${pname}:${pname}`] ??= `${root}/SKILL.md`
+    for (const rel of new Set(['skills', ...declared].map(x => x.replace(/^\.\//, '').replace(/\/$/, '')))) {
+      if (rel === '' || rel === '.') continue
+      if (await $.fs.exists(`${root}/${rel}/SKILL.md`).catch(() => false)) out[`${pname}:${rel.split('/').pop()}`] ??= `${root}/${rel}/SKILL.md`
+      else await inDir(`${pname}:`, `${root}/${rel}`)
+    }
+  }
+  for (const p of plugins) await fromPlugin(p.path, p.key.split('@')[0] ?? p.key)
+  // Plugins de l'organisation (plugins/synced/<id>/<plugin>) : actifs d'office.
+  for (const org of await ls(`${dir}/plugins/synced`)) for (const name of await ls(`${dir}/plugins/synced/${org}`)) await fromPlugin(`${dir}/plugins/synced/${org}/${name}`, name)
+  // Skills synchronisés depuis claude.ai : « anthropic-skills:skill ».
+  for (const id of await ls(`${dir}/skills/synced`)) await inDir('anthropic-skills:', `${dir}/skills/synced/${id}`)
+  authors['anthropic-skills'] = 'Anthropic'
+  await inDir('', `${dir}/skills`)
+  if (cwd !== '') await inDir('', `${cwd}/.claude/skills`)
+  return { files: out, authors }
+}
+
+// Règles d'état des skills (identiques dans la barre et dans les réglages) : skillOverrides ne s'applique pas aux skills de plugin.
+const overrideKey = (o: Record<string, string>, n: string) => (n in o ? n : (Object.keys(o).find(k => k.endsWith(`:${n}`)) ?? n)) // « chrome-browser » est rangé sous « anthropic-skills:chrome-browser »
+const isPluginSkill = (n: string) => n.includes(':') && !n.startsWith('anthropic-skills:')
+const skillIsOn = (o: Record<string, string>, n: string) => isPluginSkill(n) || (o[overrideKey(o, n)] ?? 'on') === 'on'
+const skillList = (o: Record<string, string>, found: string[]) => [...new Set([...found, ...Object.keys(o).filter(k => !isPluginSkill(k) && !found.some(n => overrideKey(o, n) === k))])]
+
+// Tout ce qu'il faut pour lister les skills : réglages (skillOverrides), plugins (CLI ou installed_plugins.json) et skills trouvés sur le disque.
+async function skillScan($: EngineInterface, userEnabled: Record<string, boolean>) {
+  const cwdNow = (await $.session.cwd().catch(() => '')) as string
+  const overrides: Record<string, string> = {}
+  for (const f of [`${await claudeDir($)}/settings.json`, ...(cwdNow ? [`${cwdNow}/.claude/settings.json`, `${cwdNow}/.claude/settings.local.json`] : [])]) {
+    try {
+      Object.assign(overrides, (JSON.parse(await $.fs.read(f)) as { skillOverrides?: Record<string, string> }).skillOverrides ?? {})
+    } catch {
+      // fichier absent ou illisible : sans effet
+    }
+  }
+  const cli = await pluginList($)
+  const roots: { key: string; path: string }[] = []
+  if (cli) {
+    for (const p of cli) if (p.enabled && p.installPath) roots.push({ key: p.id, path: p.installPath.split('\\').join('/') })
+  } else {
+    try {
+      const inst = JSON.parse(await $.fs.read(`${await claudeDir($)}/plugins/installed_plugins.json`)) as { plugins?: Record<string, { installPath?: string }[]> }
+      for (const [key, list] of Object.entries(inst.plugins ?? {})) {
+        const path = list.at(-1)?.installPath?.split('\\').join('/')
+        if (userEnabled[key] === true && path) roots.push({ key, path })
+      }
+    } catch {
+      // pas de installed_plugins.json : seulement les skills perso
+    }
+  }
+  const { files, authors } = await diskSkills($, roots, cwdNow)
+  return { cwdNow, overrides, cli, files, authors }
+}
+
+// Nombre de skills actifs / coupés pour la puce de la barre, gardé en mémoire (mis à jour au début de session, après chaque tour et à l'ouverture des réglages).
+let skillCount: { on: number; off: number } | null = null
+async function countSkills($: EngineInterface) {
+  const settings = JSON.parse(await $.fs.read(`${await claudeDir($)}/settings.json`).catch(() => '{}')) as { enabledPlugins?: Record<string, boolean> }
+  const { overrides, files } = await skillScan($, settings.enabledPlugins ?? {})
+  const names = skillList(overrides, Object.keys(files))
+  skillCount = { on: names.filter(n => skillIsOn(overrides, n)).length, off: names.filter(n => !skillIsOn(overrides, n)).length }
+}
+
+// Mode d'un skill lu dans l'en-tête de son SKILL.md : disable-model-invocation -> toi seul le lances ; user-invocable: false -> Claude seul.
+async function skillMode($: EngineInterface, file: string): Promise<'' | 'manual' | 'model'> {
+  try {
+    const head = ((await $.fs.read(file)).slice(0, 2000)).replace(/\r/g, '')
+    const fm = /^---\n([\s\S]*?)\n---/.exec(head)?.[1] ?? ''
+    if (/^disable-model-invocation:\s*true\s*$/m.test(fm)) return 'manual'
+    if (/^user-invocable:\s*false\s*$/m.test(fm)) return 'model'
+  } catch {
+    // illisible : pas de mode affiché
+  }
+  return ''
+}
 
 // Réglages lus à chaque affichage (petits fichiers) : /advisor, /effort et le niveau ponytail changent sans recharger.
 async function readExtras($: EngineInterface): Promise<{ settings: unknown; advisor: string; advisorKey: string; ponytail: string }> {
@@ -171,6 +378,12 @@ async function runCustomWidgets($: EngineInterface) {
 async function refresh($: EngineInterface) {
   const { rawModel: _, ...s } = await gather($, true)
   await update($, snap, old => ({ ...s, usage: withLimits(s.usage, old?.usage ?? null) }))
+  // Copie lisible par d'autres outils (statusline, scripts) : aucun token, écrite au début de session et après chaque tour.
+  const saved = await load($).catch(() => null)
+  const usageFile = `${await claudeDir($)}/statusband/usage.json`
+  await $.fs.write(usageFile, `${JSON.stringify({ updatedAt: await $.clock.now(), model: s.model, usage: saved?.usage ?? s.usage }, null, 2)}\n`).catch(() => undefined)
+  if (String((await $.store.get('widgets').catch(() => '')) ?? '').split(',').includes('skills')) await countSkills($).catch(() => undefined)
+  await checkUpdate($).catch(() => undefined)
   await runCustomWidgets($).catch(() => undefined)
 }
 
@@ -191,7 +404,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const s: Snap = { ...live, usage: withLimits(live.usage, saved.usage), model: live.model || saved.model, folder: live.folder || saved.folder, branch: saved.branch, dirty: saved.dirty, ahead: saved.ahead, behind: saved.behind }
       const now = await $.clock.now()
       const extras = await readExtras($)
-      const pick1 = await read($, chosen).catch(() => ({ effort: '', advisor: '' }))
+      const pick1 = await read($, chosen).catch(() => ({ effort: '', advisor: '', caveman: '', model: '', ponytail: '' }))
       const { settings, ponytail } = extras
       const advisor = pick1.advisor !== '' ? advisorName(pick1.advisor) : extras.advisor
       const advisorKey = pick1.advisor !== '' ? advisorId(pick1.advisor) : extras.advisorKey
@@ -234,6 +447,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         return motion === 'calme' ? calm(svg) : svg
       }
       const effort = pick1.effort || effortOf(settings, live.rawModel)
+      const modelShown = advisorName(pick1.model) || s.model
+      const ponytailShown = pick1.ponytail || ponytail
       const working = e.props?.isWorking === true
       // Au repos : bonjour au démarrage, joie en fin de tour, puis il dort ; sinon l'humeur donnée par les évènements.
       const felt = (await read($, mood)).state
@@ -267,25 +482,35 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           $.ui.toast(L('Contexte compacté'))
           await feel($, 'done')
         } catch {
-          // Le panneau VS Code tourne en mode SDK : $.session.compact y est « not available ». On lance alors /compact comme si on le tapait.
-          // $.command.run ne lance que des commandes de mods (rien ne se passait). On écrit donc /compact dans la saisie : une touche Entrée et c'est parti.
+          // Le panneau VS Code tourne en mode SDK : $.session.compact y est « not available » (et il ne compacte qu'entre deux tours).
+          // On passe donc par la commande /compact, mise en file comme /model et /effort ; sinon, repli : on l'écrit dans la saisie (une touche Entrée).
           try {
-            await $.prompt.fill({ text: '/compact', mode: 'replace' })
-            $.ui.toast(L('« /compact » est prêt dans la saisie : appuie sur Entrée'))
-          } catch (err) {
-            $.ui.toast(L('Compactage impossible ici : tape /compact dans la saisie ({0})', String(err).slice(0, 60)))
+            await $.command.run({ command: 'compact' })
+            $.ui.toast(L('Compactage lancé : il démarre à la fin du tour en cours'))
+          } catch {
+            try {
+              await $.prompt.fill({ text: '/compact', mode: 'replace' })
+              $.ui.toast(L('« /compact » est prêt dans la saisie : appuie sur Entrée'))
+            } catch (err) {
+              $.ui.toast(L('Compactage impossible ici : tape /compact dans la saisie ({0})', String(err).slice(0, 60)))
+            }
           }
           await update($, mood, () => ({ state: 'sleep' as Mood, errors: 0 })).catch(() => undefined)
         }
       }
       const toggle = (name: string) => update($, ui, x => ({ ...x, menu: x.menu === name ? '' : name }))
       const closeMenu = () => update($, ui, x => ({ ...x, menu: '' }))
+      // Les menus restent ouverts après un choix (régler modèle puis effort d'affilée) ; un no-op sur ui relance l'affichage.
+      const redraw = () => update($, ui, x => ({ ...x })).catch(() => undefined)
       const setLevel = async (level: string) => {
-        await closeMenu()
-        await $.command.run({ command: 'ponytail:ponytail', args: level })
+        try {
+          await $.command.run({ command: 'ponytail:ponytail', args: level })
+          await update($, chosen, c => ({ ...c, ponytail: level }))
+        } catch (err) {
+          $.ui.toast(L('{0} impossible : {1}', 'Ponytail', String(err).slice(0, 80)))
+        }
       }
       const setAdvisor = async (id: string) => {
-        await closeMenu()
         try {
           await $.command.run({ command: 'advisor', args: id })
           await update($, chosen, c => ({ ...c, advisor: id }))
@@ -293,19 +518,20 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           $.ui.toast(L('{0} impossible : {1}', 'Advisor', String(err).slice(0, 80)))
         }
       }
-      const runCommand = async (command: string, args: string, what: string) => {
-        await closeMenu()
+      // Mise à jour tout de suite (la commande peut attendre la fin du tour de Claude) ; si elle échoue, on remet l'ancienne valeur.
+      const runCommand = async (command: string, args: string, what: string, key?: 'model' | 'effort') => {
+        const old = key ? ((await read($, chosen).catch(() => ({}))) as Record<string, string>)[key] ?? '' : ''
+        if (key) await update($, chosen, c => ({ ...c, [key]: args })).catch(() => undefined)
         try {
           await $.command.run({ command, args })
         } catch (err) {
+          if (key) await update($, chosen, c => ({ ...c, [key]: old })).catch(() => undefined)
           $.ui.toast(L('{0} impossible : {1}', what, String(err).slice(0, 80)))
         }
+        await redraw()
       }
-      const setModel = (id: string) => runCommand('model', id, L('Modèle'))
-      const setEffort = async (level: string) => {
-        await runCommand('effort', level, 'Effort')
-        await update($, chosen, c => ({ ...c, effort: level })).catch(() => undefined)
-      }
+      const setModel = (id: string) => runCommand('model', id, L('Modèle'), 'model')
+      const setEffort = (level: string) => runCommand('effort', level, 'Effort', 'effort')
       const setPalette = async (id: string) => {
         await $.store.set('palette', id)
         await update($, ui, x => ({ ...x, palette: id }))
@@ -337,7 +563,6 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         $.ui.toast(L('Affichage remis par défaut'))
       }
       const setCaveman = async (v: string) => {
-        await closeMenu()
         try {
           if (v === 'on') await $.command.run({ command: 'caveman:caveman', args: '' })
           else await $.prompt.submit({ text: 'normal answers' })
@@ -424,9 +649,22 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           const list = (d.enabledPlugins ?? {}) as Record<string, boolean>
           const on = list[name] !== false
           d.enabledPlugins = { ...list, [name]: !on }
+          plugCache = null
           return on ? L("{0} désactivé : tape /reload-plugins pour l'appliquer", name.split('@')[0]) : L("{0} activé : tape /reload-plugins pour l'appliquer", name.split('@')[0])
         })
       }
+      // Skills : skillOverrides dans settings.json (absent = actif, « off » = coupé). Un autre état (nom seul, manuel) repasse à actif.
+      const toggleSkill = (name: string) =>
+        editSettings(d => {
+          const list = { ...((d.skillOverrides ?? {}) as Record<string, string>) }
+          const key = name in list ? name : (Object.keys(list).find(k => k.endsWith(`:${name}`)) ?? name) // « chrome-browser » est rangé sous « anthropic-skills:chrome-browser »
+          const on = (list[key] ?? 'on') === 'on'
+          if (on) list[key] = 'off'
+          else delete list[key]
+          if (Object.keys(list).length === 0) delete d.skillOverrides
+          else d.skillOverrides = list
+          return on ? L('Skill {0} coupé : tape /reload-plugins pour l\'appliquer', name) : L('Skill {0} actif : tape /reload-plugins pour l\'appliquer', name)
+        })
       // Advisor au démarrage : advisorModel dans settings.json (Off = clé retirée). /advisor dans le panneau ne vaut que pour la session.
       const setDefaultAdvisor = (id: string) =>
         editSettings(d => {
@@ -532,8 +770,17 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       // Colonne SESSION : une ligne = icône, étiquette │ valeur. Toute valeur soulignée est cliquable et ouvre son menu.
       const cost = fmtCost(s.usage?.cost?.usd)
       const cache = cacheState(s.usage?.promptCache, now)
-      type Item = { key: string; icon: string | NonNullable<typeof below>; label: string; value: NonNullable<typeof below>; border?: string }
+      type Item = { key: string; icon: string | NonNullable<typeof below>; label: string; value: NonNullable<typeof below>; border?: string; chip?: NonNullable<typeof below> }
       const row = (key: string, icon: string | NonNullable<typeof below>, label: string, value: NonNullable<typeof below>, border?: string): Item => ({ key, icon, label, value, border })
+      // Mise à jour : le texte et le bouton (dans la barre et dans les réglages).
+      const doUpdate = () => runUpdate($, L, () => update($, ui, x => ({ ...x })))
+      const updNode = () => {
+        if (!upd) return <Text> </Text>
+        if (upd.state === 'busy') return <Text bold color="#fbbf24">{L('Installation en cours…')}</Text>
+        if (upd.state === 'done') return <Text bold color="#6fdc8c">{upd.msg === 'manual' ? L('✔ {0} installé, aucune erreur · tape /reload-plugins', upd.current) : L('✔ {0} installé, aucune erreur', upd.current)}</Text>
+        if (upd.state === 'err') return <Button key="updatebtn" plain onPress={() => doUpdate()}><Text bold underline color="#f87171">{L('⚠ Échec : {0} · réessayer', upd.msg)}</Text></Button>
+        return <Button key="updatebtn" plain onPress={() => doUpdate()}><Text bold underline color="#fbbf24">{L('⬆ {0} disponible · mettre à jour', upd.latest)}</Text></Button>
+      }
       const renderRow = (it: Item) => (
         <Box key={it.key} flexDirection="row" alignItems="center">
           <Box width={3}>{typeof it.icon === 'string' ? <Text>{it.icon}</Text> : it.icon}</Box>
@@ -546,23 +793,23 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const chipOf = (style: string) => (it: Item) =>
         style === 'pastille' ? (
           <Box key={it.key} backgroundColor={tint(it.border)} paddingX={1} flexDirection="row" alignItems="center" gap={typeof it.icon === 'string' ? 0 : 1}>
-            {typeof it.icon === 'string' ? <Text>{it.icon} </Text> : it.icon}
-            {it.value}
+            {typeof it.icon === 'string' ? (it.icon === '' ? null : <Text>{it.icon} </Text>) : it.icon}
+            {it.chip ?? it.value}
           </Box>
         ) : style === 'carre' ? (
           <Box key={it.key} borderStyle="single" borderColor={it.border ?? '#363a42'} paddingX={1} flexDirection="row" alignItems="center" gap={typeof it.icon === 'string' ? 0 : 1}>
-            {typeof it.icon === 'string' ? <Text>{it.icon} </Text> : it.icon}
-            {it.value}
+            {typeof it.icon === 'string' ? (it.icon === '' ? null : <Text>{it.icon} </Text>) : it.icon}
+            {it.chip ?? it.value}
           </Box>
         ) : style === 'discret' || style === 'separe' ? (
           <Box key={it.key} flexDirection="row" alignItems="center" paddingRight={1}>
-            {typeof it.icon === 'string' ? <Text color={it.border}>{it.icon} </Text> : it.icon}
-            {it.value}
+            {typeof it.icon === 'string' ? (it.icon === '' ? null : <Text color={it.border}>{it.icon} </Text>) : it.icon}
+            {it.chip ?? it.value}
           </Box>
         ) : (
           <Box key={it.key} borderStyle="round" borderColor={it.border ?? '#363a42'} paddingX={1} flexDirection="row" alignItems="center" gap={typeof it.icon === 'string' ? 0 : 1}>
-            {typeof it.icon === 'string' ? <Text>{it.icon} </Text> : it.icon}
-            {it.value}
+            {typeof it.icon === 'string' ? (it.icon === '' ? null : <Text>{it.icon} </Text>) : it.icon}
+            {it.chip ?? it.value}
           </Box>
         )
       const chip = chipOf(chipStyle)
@@ -579,26 +826,22 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       // L'icône cliquable d'une puce dont la valeur est colorée (une couleur ne survit pas dans un bouton).
       const iconPick = (key: string, menuName: string, icon: string) => <Button key={key} plain label={icon} onPress={() => toggle(menuName)} />
       const items: Item[] = []
-      if (s.model) {
-        // Modèle + effort dans la même puce (comme avant) ; la bordure suit l'effort, du froid au chaud.
-        items.push(
-          row('model', '🤖', 'Modèle',
-            <Box flexDirection="row" gap={1}>
-              {pick('modelmenu', 'model', <Text bold underline>{s.model}</Text>)}
-              {/* VS Code dessine un bouton en texte brut : la couleur ne tient que hors bouton, donc l'effort est du texte (son menu est celui du modèle). */}
-              {effort !== '' && <Text bold color={effortColor(effort)}>{effortLabel(effort)}</Text>}
-            </Box>,
-            effort !== '' ? effortColor(effort) : undefined)
-        )
+      // Une puce-réglage : icône + nom en titre, puis la valeur cliquable avec sa flèche ▾.
+      // Le texte coloré ne tient pas dans un bouton (VS Code) : la couleur passe par la bordure de la puce.
+      const setting = (key: string, icon: string, label: string, menuName: string, value: string, border?: string) => {
+        const btn = pick(`${key}menu`, menuName, <Text bold>{value} ▾</Text>)
+        return { ...row(key, icon, label, btn, border), chip: <Box flexDirection="row" gap={1}><Text dimColor>{L(label)}</Text>{btn}</Box> }
       }
+      // Voyant : 3 erreurs d'outil d'affilée = on suggère d'appeler Opus (agent code-dur).
+      const stuck = (await read($, stats).catch(() => STATS0)).streak ?? 0
+      if (stuck >= 3) items.push(row('stuck', '⚠', 'Alerte', <Text bold color="warning">{L("Ça coince : {0} erreurs d'affilée. Demander à Opus ?", stuck)}</Text>, '#f59e0b'))
+      // Modèle et effort dans la même puce : « Sonnet 5.5 · Medium » ; la bordure suit l'effort, du froid au chaud.
+      if (modelShown) items.push(setting('model', '🤖', 'Modèle', 'model', effort !== '' ? `${modelShown} · ${effortLabel(effort)}` : modelShown, effort !== '' ? effortColor(effort) : undefined))
       if (advisor !== '' || advisorKey === 'off') {
         const advOn = advisor !== '' && advisorKey !== 'off'
-        items.push(row('advisor', iconPick('advisormenu', 'adv', '🧑‍🏫'), 'Advisor',
-          <Text bold color={advOn ? '#fbbf24' : '#6fdc8c'}>{advOn ? L('{0} · 2 modèles', advisor) : 'Off'}</Text>, advOn ? '#fbbf24' : '#6fdc8c'))
+        items.push(setting('advisor', '🧑‍🏫', 'Advisor', 'adv', advOn ? advisor : 'Off', advOn ? '#fbbf24' : '#6fdc8c'))
       }
-      if (ponytail !== '') {
-        items.push(row('ponytail', iconPick('ponytailmenu', 'pt', '🐴'), 'Ponytail', <Text bold color={ponytail === 'off' ? undefined : '#6fdc8c'} dimColor={ponytail === 'off'}>{cap(ponytail)}</Text>, ponytail === 'off' ? undefined : '#6fdc8c'))
-      }
+      if (ponytail !== '') items.push(setting('ponytail', '🐴', 'Ponytail', 'pt', cap(ponytailShown), ponytailShown === 'off' ? undefined : '#6fdc8c'))
       if (s.folder || s.branch) {
         const gitInfo = (
           <Text underline color={open('git', 'success')}>
@@ -664,6 +907,11 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       if (widgets.has('plugins')) {
         const n = enabledPlugins.filter(([, v]) => v !== false).length
         items.push(row('plugins', '🧩', 'Plugins', <Button key="pluginsmenu" plain onPress={() => openSettings()}><Text bold underline>{L('{0} actifs', n)}</Text><Text> </Text></Button>))
+      }
+
+      if (upd) items.push(row('update', '🔔', 'Mise à jour', updNode(), upd.state === 'err' ? '#f87171' : upd.state === 'done' ? '#6fdc8c' : '#fbbf24'))
+      if (widgets.has('skills')) {
+        items.push(row('skills', '📚', 'Skills', <Button key="skillsmenu" plain onPress={() => openSettings()}><Text bold underline>{skillCount ? L('{0} actifs', skillCount.on) : '…'}</Text><Text> </Text></Button>))
       }
 
       items.splice(0, items.length, ...items.filter(it => !hidden.has(it.key)))
@@ -807,9 +1055,10 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           {items.map(([id, label]) => <Button key={`${name}-${id}`} plain label={L(label)} onPress={() => onPress(id)} />)}
         </Box>
       )
-      if (menu !== '') rows.push(<Text key="rule" dimColor>{'─'.repeat(44)}</Text>)
+      // Filet + petite croix rouge cliquable, décalée à droite, en haut de chaque menu (pas de variante rouge pour un bouton : le fond rouge est celui du Box).
+      if (menu !== '') rows.push(<Box key="rule" flexDirection="row" gap={2} alignItems="center"><Text dimColor>{'─'.repeat(46)}</Text><Box backgroundColor="#e5484d" paddingX={1}><Button key="closemenu" plain label="✕" onPress={closeMenu} /></Box></Box>)
       if (menu === 'pt' && ponytail !== '') {
-        rows.push(choices('pt', 'PONYTAIL', LEVELS.map(l => [l, cap(l)]), ponytail, setLevel))
+        rows.push(choices('pt', 'PONYTAIL', LEVELS.map(l => [l, cap(l)]), ponytailShown, setLevel))
         rows.push(help('pthelp', 'Niveau de concision des réponses : plus il monte, moins il consomme de tokens.'))
       }
       if (menu === 'adv') {
@@ -832,10 +1081,10 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       }
       if (menu === 'model' || menu === 'effort') {
         rows.push(
-          choices('model', 'MODÈLE', MODELS.map(m => [m, advisorName(m)]), s.model.split(' ')[0]?.toLowerCase() ?? '', setModel),
+          choices('model', 'MODÈLE', MODELS.map(m => [m, advisorName(m)]), modelShown.split(' ')[0]?.toLowerCase() ?? '', setModel),
           choices('effort', 'EFFORT', EFFORTS.map(l => [l, effortLabel(l)]), effort, setEffort),
           help('efforthelp', "Effort : plus il est haut, plus Claude réfléchit (et consomme). Max ne dure que pour cette session."),
-          help('modelhelp1', "Lance /model : le choix devient aussi ton modèle par défaut pour les prochaines sessions."),
+          help('modelhelp1', "Pour cette session seulement. La valeur réelle est celle de cette barre : le sélecteur du bas de VS Code ne relit pas un effort choisi ici (limite de l'extension)."),
           help('modelhelp2', 'Changer de modèle en cours de route vide le cache : le prochain message est facturé plein tarif.')
         )
       }
@@ -850,6 +1099,17 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           help('costhelp1', "COÛT · estimation de la conversation en cours, aux tarifs de l'API."),
           help('costhelp2', "Sur abonnement, ce n'est pas ce que tu paies : c'est ce que ça vaudrait.")
         )
+      }
+      const updOn = String(await $.store.get('updcheck').catch(() => '')) !== 'off'
+      const setUpdCheck = async (on: boolean) => {
+        await $.store.set('updcheck', on ? '' : 'off')
+        await checkUpdate($, true)
+        await update($, ui, x => ({ ...x }))
+      }
+      const checkNow = async () => {
+        const failed = await checkUpdate($, true)
+        $.ui.toast(failed !== '' ? L('Impossible de joindre GitHub : {0}', failed) : upd ? L('Nouvelle version disponible : {0}', upd.latest) : L('statusband est à jour ({0})', (await ownVersion($)) || '?'))
+        await update($, ui, x => ({ ...x }))
       }
       const openSettings = async () => {
         try {
@@ -876,16 +1136,25 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       if (pane) {
         // Fenêtre de réglages : des cartes, chacune avec un aperçu de ce qu'elle change.
         const vs = await currentLook($)
-        const card = (key: string, icon: string, title: string, note: string, body: any) => (
-          <Box key={key} flexDirection="column" borderStyle="round" borderColor="#363a42" paddingX={1}>
-            <Box flexDirection="row" gap={1}>
-              <Text>{icon}</Text>
-              <Text bold color="suggestion">{L(title)}</Text>
+        // Une carte : les réglages principaux restent ouverts, les autres se déplient d'un clic (fold).
+        const card = (key: string, icon: string, title: string, note: string, body: any, fold = false) => {
+          const open = !fold || state.prefs?.[`card-${key}`] === '1'
+          return (
+            <Box key={key} flexDirection="column" borderStyle="round" borderColor="#363a42" paddingX={1}>
+              {fold ? (
+                <Button key={`fold-${key}`} plain label={`${open ? '▾' : '▸'} ${icon} ${L(title)}`}
+                  onPress={() => update($, ui, x => ({ ...x, prefs: { ...(x.prefs ?? {}), [`card-${key}`]: open ? '' : '1' } }))} />
+              ) : (
+                <Box flexDirection="row" gap={1}>
+                  <Text>{icon}</Text>
+                  <Text bold color="suggestion">{L(title)}</Text>
+                </Box>
+              )}
+              {open && note !== '' && <Text dimColor>{L(note)}</Text>}
+              {open && <Box flexDirection="column" marginTop={1}>{body}</Box>}
             </Box>
-            {note !== '' && <Text dimColor>{L(note)}</Text>}
-            <Box flexDirection="column" marginTop={1}>{body}</Box>
-          </Box>
-        )
+          )
+        }
         const sub = (t: string) => <Text key={`sub-${t}`} dimColor bold>{L(t)}</Text>
         // Une option : le choix actuel en pastille pleine, les autres en simple texte.
         const opt = (key: string, label: string, active: boolean, onPress: () => unknown) => (
@@ -955,6 +1224,35 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           .sort((a, b) => Number(pins.includes(b.name)) - Number(pins.includes(a.name)) || a.name.localeCompare(b.name))
           .slice(0, 60)
 
+        // Skills : lus sur le disque (plugins activés, perso, projet) + ceux coupés dans skillOverrides (réglages utilisateur, projet, local).
+        const userEnabled = Object.fromEntries(enabledPlugins)
+        const { cwdNow, overrides, cli, files: foundFiles, authors: skillAuthors } = await skillScan($, userEnabled)
+        const authorOfId: Record<string, string> = {}
+        await Promise.all((cli ?? []).map(async p => { if (p.installPath) authorOfId[p.id] = await authorOf($, p.installPath) }))
+        const byAuthor = (n: string) => (n.includes(':') ? (skillAuthors[n.split(':')[0] ?? ''] ?? '') : '')
+        const found = Object.keys(foundFiles)
+        const modes: Record<string, string> = {}
+        await Promise.all(found.map(async n => { modes[n] = await skillMode($, foundFiles[n] ?? '') }))
+        // État de chaque plugin : Actif / Coupé / En erreur / À configurer, avec la raison donnée par Claude Code.
+        const plugRows = (cli ?? plugins.map(([id, on]) => ({ id, enabled: on !== false }) as PlugInfo)).map(p => {
+          const why = [...(p.errors ?? []), ...(p.notes ?? [])]
+          const needsCfg = why.some(t => /userConfig|configuration|not yet set/i.test(t))
+          const state = !p.enabled ? 'off' : (p.errors?.length ?? 0) > 0 ? 'err' : needsCfg ? 'cfg' : 'on'
+          const reason = p.requiredByOrganization ? L('exigé par ton organisation')
+            : why[0] ? why[0]
+            : p.enabled && userEnabled[p.id] === false ? L('coupé dans tes réglages mais actif ailleurs (projet ou organisation)')
+            : ''
+          const toggle = !p.requiredByOrganization && !/@(synced|inline|skills-dir)$/.test(p.id)
+          return { id: p.id, state, reason, toggle, author: authorOfId[p.id] ?? '' }
+        }).sort((a, b) => Number(b.state !== 'off') - Number(a.state !== 'off') || a.id.localeCompare(b.id))
+        const plugLabel = (st: string) => ({ on: L('Actif'), off: L('Coupé'), err: L('En erreur'), cfg: L('À configurer') } as Record<string, string>)[st] ?? st
+        const okey = (n: string) => overrideKey(overrides, n)
+        // skillOverrides ne s'applique pas aux skills de plugin (doc officielle ; 24 skills chargés alors que 6 y sont « off ») : ils se coupent avec leur plugin.
+        const skillOn = (n: string) => skillIsOn(overrides, n)
+        const skillNames = skillList(overrides, found)
+          .sort((x, y) => Number(skillOn(y)) - Number(skillOn(x)) || x.localeCompare(y))
+        skillCount = { on: skillNames.filter(skillOn).length, off: skillNames.filter(n => !skillOn(n)).length }
+        const skillState = (n: string) => ({ on: L('Actif'), off: L('Coupé'), 'name-only': L('Nom seul'), 'user-invocable-only': L('Manuel seulement') } as Record<string, string>)[overrides[okey(n)] ?? 'on'] ?? overrides[okey(n)]
         return (
           <Box flexDirection="column" paddingX={1} gap={1}>
             <Box flexDirection="row" gap={2} alignItems="center">
@@ -967,19 +1265,85 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                   {opt('lang-fr', 'Français', lang === 'fr', () => setPref('lang', 'fr'))}
                   {opt('lang-en', 'English', lang === 'en', () => setPref('lang', 'en'))}
                 </Box>
+                <Box flexDirection="row" gap={1} alignItems="center">
+                  <Text dimColor>{L('Mises à jour :')}</Text>
+                  {opt('upd-on', L('Vérifiées sur GitHub'), updOn, () => setUpdCheck(true))}
+                  {opt('upd-off', L('Non'), !updOn, () => setUpdCheck(false))}
+                  <Button key="updcheck" plain label={L('↻ Vérifier maintenant')} onPress={() => checkNow()} />
+                </Box>
               </Box>
             </Box>
+            {upd && (
+              <Box key="updbanner" flexDirection="column" borderStyle="round" borderColor={upd.state === 'err' ? '#f87171' : upd.state === 'done' ? '#6fdc8c' : '#fbbf24'} paddingX={1}>
+                <Text bold>{L('Une nouvelle version de statusband est sortie sur GitHub')}</Text>
+                <Text dimColor>{L('Installée : {0} · Disponible : {1}', upd.current, upd.latest)}</Text>
+                {updNode()}
+              </Box>
+            )}
+
+            {card('c-show', '👁', 'Affichage', 'Ce que montre la barre.', (
+              <Box flexDirection="row" gap={3} flexWrap="wrap">
+                <Box flexDirection="column">
+                  {sub('PUCES')}
+                  {toggleRow('model', '🤖', 'Modèle')}
+                  {toggleRow('advisor', '🧑‍🏫', 'Advisor')}
+                  {toggleRow('ponytail', '🐴', 'Ponytail')}
+                  {toggleRow('project', '📁', 'Projet')}
+                  {toggleRow('cost', '💰', 'Coût')}
+                  {toggleRow('cache', '⚡', 'Cache')}
+                </Box>
+                <Box flexDirection="column">
+                  {sub('JAUGES')}
+                  {toggleRow('ctxbar', '🧠', 'Contexte')}
+                  {toggleRow('5h', '⏳', '5 heures')}
+                  {toggleRow('7j', '📅', '7 jours')}
+                  {toggleRow('compactrow', '⟲', 'Compacter')}
+                  {toggleRow('avatar', '🙂', 'Compagnon')}
+                </Box>
+              </Box>
+            ))}
 
             {card('c-layout', '🧱', 'Mise en page', 'Où vont les puces, les jauges et le compagnon.', (
               <Box flexDirection="row" gap={2} flexWrap="wrap">
                 {LAYOUTS.map(([id, label]) => (
                   <Box key={`lay-${id}`} flexDirection="column" alignItems="center">
-                    <Svg source={layoutPreview(id, id === current, still(art('hello', {})), L)} alt={L(label)} width={PREVIEW_W} height={PREVIEW_H} />
+                    <Svg source={layoutPreview(id, id === current, still(art('hello', {})), L)} alt={L(label)} width={Math.round(PREVIEW_W * 0.6)} height={Math.round(PREVIEW_H * 0.6)} />
                     {opt(`layout-${id}`, label, id === current, () => chooseLayout(id))}
                   </Box>
                 ))}
               </Box>
-            ))}
+            ), true)}
+
+            {card('c-style', '🎨', 'Style', '', (
+              <Box flexDirection="column" gap={1}>
+                {line('l-size', 'Taille', ([['s', 'Petite', 6], ['m', 'Normale', 10], ['l', 'Grande', 18]] as const).map(([id, label, n]) => (
+                  <Box key={`sz-${id}`} flexDirection="column" alignItems="flex-start">
+                    {opt(`scale-${id}`, label, scale === id, () => setScale(id))}
+                    {meter(glyph, n)}
+                  </Box>
+                )).concat([stepper('cells', barCells, 'cases', 1, 3, 30, v => setPref('barcells', String(v)))]))}
+                {line('l-bars', 'Jauges', BAR_STYLES.map(([id, label, g]) => (
+                  <Box key={`bs-${id}`} flexDirection="column" alignItems="flex-start">
+                    {opt(`barstyle-${id}`, label, glyph === g, () => setPref('barstyle', id))}
+                    {meter(g, 6)}
+                  </Box>
+                )))}
+                {line('l-tint', 'Couleurs', Object.entries(PALETTES).map(([id, p]) => (
+                  <Box key={`tint-${id}`} flexDirection="column" alignItems="flex-start">
+                    {opt(`bars-${id}`, p.label, id === palId, () => setPalette(id))}
+                    {swatch([p.ok, p.warn, p.crit, p.empty])}
+                  </Box>
+                )))}
+                {line('l-chips', 'Puces', CHIP_STYLES.map(([id, label]) => (
+                  <Box key={`cs-${id}`} flexDirection="column" alignItems="flex-start">
+                    {opt(`chipstyle-${id}`, label, chipStyle === id, () => setPref('chipstyle', id))}
+                    <Box flexDirection="row" gap={id === 'discret' ? 2 : 1} alignItems="center">
+                      {chipLine(id, [row(`pv-${id}-m`, '🤖', '', <Text bold color="#f87171">Opus</Text>, '#f87171'), row(`pv-${id}-c`, '💰', '', <Text bold>$3</Text>)])}
+                    </Box>
+                  </Box>
+                )))}
+              </Box>
+            ), true)}
 
             {card('c-avatar', '🙂', 'Compagnon', 'Clique un personnage. Les tiens : des fichiers .svg dans le dossier des avatars.', (
               <Box flexDirection="column" gap={1}>
@@ -1036,122 +1400,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                   ))}
                 </Box>
               </Box>
-            ))}
-
-            {card('c-show', '👁', 'Affichage', 'Ce que montre la barre.', (
-              <Box flexDirection="row" gap={3} flexWrap="wrap">
-                <Box flexDirection="column">
-                  {sub('PUCES')}
-                  {toggleRow('model', '🤖', 'Modèle')}
-                  {toggleRow('advisor', '🧑‍🏫', 'Advisor')}
-                  {toggleRow('ponytail', '🐴', 'Ponytail')}
-                  {toggleRow('project', '📁', 'Projet')}
-                  {toggleRow('cost', '💰', 'Coût')}
-                  {toggleRow('cache', '⚡', 'Cache')}
-                </Box>
-                <Box flexDirection="column">
-                  {sub('JAUGES')}
-                  {toggleRow('ctxbar', '🧠', 'Contexte')}
-                  {toggleRow('5h', '⏳', '5 heures')}
-                  {toggleRow('7j', '📅', '7 jours')}
-                  {toggleRow('compactrow', '⟲', 'Compacter')}
-                  {toggleRow('avatar', '🙂', 'Compagnon')}
-                </Box>
-              </Box>
-            ))}
-
-            {card('c-widgets', '➕', 'Widgets', 'Des puces en plus, à ajouter à la barre.', (
-              <Box flexDirection="column">
-                {sub('TEMPS')}
-                {widgetRow('clock', '🕐', 'Heure', 'l’heure qu’il est')}
-                {widgetRow('date', '📆', 'Date', 'le jour')}
-                {widgetRow('session', '⏱', 'Session', 'depuis quand tu travailles')}
-                {widgetRow('lastturn', '⏲', 'Dernier tour', 'durée de la dernière réponse')}
-                {sub('ACTIVITÉ')}
-                {widgetRow('turns', '💬', 'Messages', 'messages envoyés')}
-                {widgetRow('tools', '🛠', 'Outils', 'outils lancés, et ratés')}
-                {widgetRow('tokens', '🧾', 'Tokens', 'taille de la conversation')}
-                {widgetRow('rate', '📈', 'Coût / h', 'rythme de dépense')}
-                {sub('PROJET')}
-                {widgetRow('dirty', '📝', 'Modifiés', 'fichiers modifiés (git)')}
-                {widgetRow('plugins', '🧩', 'Plugins', 'nombre de plugins actifs')}
-                {hasCaveman && sub('RÉGLAGES DE PLUGINS')}
-                {hasCaveman && widgetRow('caveman', '🪨', 'Caveman', 'réponses courtes : On / Off')}
-                {sub('LES TIENS')}
-                {customDefs.map(w => widgetRow(w.id, w.icon, w.label, w.run.join(' ').slice(0, 30)))}
-                <Text dimColor>{L("Une commande par widget dans le fichier : sa 1re ligne de sortie s'affiche, actualisée à chaque tour.")}</Text>
-                <Text dimColor>{L('Fichier : {0}', (await widgetsFile($)).split('/').join(e.surface === 'terminal' ? '/' : '\\'))}</Text>
-                <Box flexDirection="row" gap={2}>
-                  <Button key="widgetspick" plain label={L('📂 Choisir le fichier…')} onPress={() => pickWidgetsFile()} />
-                  <Button key="widgetsfile" plain label={L('✏ Modifier')} onPress={() => openWidgetsFile()} />
-                  <Button key="widgetsrun" plain label={L('↻ Actualiser')} onPress={() => reloadWidgets()} />
-                </Box>
-              </Box>
-            ))}
-
-            {card('c-pins', '⌘', 'Raccourcis', 'Épingle n’importe quelle commande de tes plugins : elle devient un bouton dans la barre.', (
-              <Box flexDirection="column">
-                {commands.length === 0 && <Text dimColor>{L('Aucune commande de plugin trouvée.')}</Text>}
-                {folded('cmds', commands, 6).map(c => {
-                  const on = pins.includes(c.name)
-                  return (
-                    <Box key={`cmd-${c.name}`} flexDirection="row" alignItems="center">
-                      <Box width={2}><Text color={on ? '#6fdc8c' : '#6b7280'}>{on ? '●' : '○'}</Text></Box>
-                      <Box width={26}><Text color={on ? '#e5e7eb' : '#9ca3af'}>/{c.name}</Text></Box>
-                      <Box width={11}><Button key={`pin-${c.name}`} plain {...(on ? {} : { dimColor: true })} label={on ? L('Retirer') : L('Épingler')} onPress={() => togglePin(c.name)} /></Box>
-                      <Text dimColor>{(c.description ?? '').slice(0, 48)}</Text>
-                    </Box>
-                  )
-                })}
-                {foldBtn('cmds', commands.length, 6)}
-              </Box>
-            ))}
-
-            {card('c-plugins', '🧩', 'Plugins', 'Active ou coupe tes plugins. Effet après /reload-plugins.', (
-              <Box flexDirection="column">
-                {plugins.length === 0 && <Text dimColor>{L('Aucun plugin trouvé dans settings.json.')}</Text>}
-                {folded('plugins', plugins, 8).map(([name, on]) => (
-                  <Box key={`plug-${name}`} flexDirection="row" alignItems="center">
-                    <Box width={2}><Text color={on === false ? '#6b7280' : '#6fdc8c'}>{on === false ? '○' : '●'}</Text></Box>
-                    <Box width={24}><Text color={on === false ? '#6b7280' : '#e5e7eb'}>{name.split('@')[0]}</Text></Box>
-                    <Box width={16}><Text dimColor>{name.split('@')[1] ?? ''}</Text></Box>
-                    <Button key={`plugin-${name}`} plain {...(on === false ? { dimColor: true } : {})} label={on === false ? L('Coupé') : L('Actif')} onPress={() => togglePlugin(name)} />
-                  </Box>
-                ))}
-                {foldBtn('plugins', plugins.length, 8)}
-              </Box>
-            ))}
-
-            {card('c-style', '🎨', 'Style', '', (
-              <Box flexDirection="column" gap={1}>
-                {line('l-size', 'Taille', ([['s', 'Petite', 6], ['m', 'Normale', 10], ['l', 'Grande', 18]] as const).map(([id, label, n]) => (
-                  <Box key={`sz-${id}`} flexDirection="column" alignItems="flex-start">
-                    {opt(`scale-${id}`, label, scale === id, () => setScale(id))}
-                    {meter(glyph, n)}
-                  </Box>
-                )).concat([stepper('cells', barCells, 'cases', 1, 3, 30, v => setPref('barcells', String(v)))]))}
-                {line('l-bars', 'Jauges', BAR_STYLES.map(([id, label, g]) => (
-                  <Box key={`bs-${id}`} flexDirection="column" alignItems="flex-start">
-                    {opt(`barstyle-${id}`, label, glyph === g, () => setPref('barstyle', id))}
-                    {meter(g, 6)}
-                  </Box>
-                )))}
-                {line('l-tint', 'Couleurs', Object.entries(PALETTES).map(([id, p]) => (
-                  <Box key={`tint-${id}`} flexDirection="column" alignItems="flex-start">
-                    {opt(`bars-${id}`, p.label, id === palId, () => setPalette(id))}
-                    {swatch([p.ok, p.warn, p.crit, p.empty])}
-                  </Box>
-                )))}
-                {line('l-chips', 'Puces', CHIP_STYLES.map(([id, label]) => (
-                  <Box key={`cs-${id}`} flexDirection="column" alignItems="flex-start">
-                    {opt(`chipstyle-${id}`, label, chipStyle === id, () => setPref('chipstyle', id))}
-                    <Box flexDirection="row" gap={id === 'discret' ? 2 : 1} alignItems="center">
-                      {chipLine(id, [row(`pv-${id}-m`, '🤖', '', <Text bold color="#f87171">Opus</Text>, '#f87171'), row(`pv-${id}-c`, '💰', '', <Text bold>$3</Text>)])}
-                    </Box>
-                  </Box>
-                )))}
-              </Box>
-            ))}
+            ), true)}
 
             {card('c-editor', '🖥', 'Panneau Claude (VS Code)', 'Police et fond de tout le panneau Claude ; une copie de secours de tes réglages est gardée.', (
               <Box flexDirection="column" gap={1}>
@@ -1169,7 +1418,99 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                 )))}
                 {vs.hasBackup && line('l-restore', 'Origine', [<Button key="vsrestore" plain label={L("↺ Remettre mes réglages VS Code d'avant")} onPress={() => restoreVscode()} />])}
               </Box>
-            ))}
+            ), true)}
+
+            {card('c-widgets', '➕', 'Widgets', 'Des puces en plus, à ajouter à la barre.', (
+              <Box flexDirection="column">
+                {sub('TEMPS')}
+                {widgetRow('clock', '🕐', 'Heure', 'l’heure qu’il est')}
+                {widgetRow('date', '📆', 'Date', 'le jour')}
+                {widgetRow('session', '⏱', 'Session', 'depuis quand tu travailles')}
+                {widgetRow('lastturn', '⏲', 'Dernier tour', 'durée de la dernière réponse')}
+                {sub('ACTIVITÉ')}
+                {widgetRow('turns', '💬', 'Messages', 'messages envoyés')}
+                {widgetRow('tools', '🛠', 'Outils', 'outils lancés, et ratés')}
+                {widgetRow('tokens', '🧾', 'Tokens', 'taille de la conversation')}
+                {widgetRow('rate', '📈', 'Coût / h', 'rythme de dépense')}
+                {sub('PROJET')}
+                {widgetRow('dirty', '📝', 'Modifiés', 'fichiers modifiés (git)')}
+                {widgetRow('plugins', '🧩', 'Plugins', 'nombre de plugins actifs')}
+                {widgetRow('skills', '📚', 'Skills', 'nombre de skills actifs')}
+                {hasCaveman && sub('RÉGLAGES DE PLUGINS')}
+                {hasCaveman && widgetRow('caveman', '🪨', 'Caveman', 'réponses courtes : On / Off')}
+                {sub('LES TIENS')}
+                {customDefs.map(w => widgetRow(w.id, w.icon, w.label, w.run.join(' ').slice(0, 30)))}
+                <Text dimColor>{L("Une commande par widget dans le fichier : sa 1re ligne de sortie s'affiche, actualisée à chaque tour.")}</Text>
+                <Text dimColor>{L('Fichier : {0}', (await widgetsFile($)).split('/').join(e.surface === 'terminal' ? '/' : '\\'))}</Text>
+                <Box flexDirection="row" gap={2}>
+                  <Button key="widgetspick" plain label={L('📂 Choisir le fichier…')} onPress={() => pickWidgetsFile()} />
+                  <Button key="widgetsfile" plain label={L('✏ Modifier')} onPress={() => openWidgetsFile()} />
+                  <Button key="widgetsrun" plain label={L('↻ Actualiser')} onPress={() => reloadWidgets()} />
+                </Box>
+              </Box>
+            ), true)}
+
+            {card('c-pins', '⌘', 'Raccourcis', 'Épingle n’importe quelle commande de tes plugins : elle devient un bouton dans la barre.', (
+              <Box flexDirection="column">
+                {commands.length === 0 && <Text dimColor>{L('Aucune commande de plugin trouvée.')}</Text>}
+                {folded('cmds', commands, 6).map(c => {
+                  const on = pins.includes(c.name)
+                  return (
+                    <Box key={`cmd-${c.name}`} flexDirection="row" alignItems="center">
+                      <Box width={2}><Text color={on ? '#6fdc8c' : '#6b7280'}>{on ? '●' : '○'}</Text></Box>
+                      <Box width={26}><Text color={on ? '#e5e7eb' : '#9ca3af'}>/{c.name}</Text></Box>
+                      <Box width={11}><Button key={`pin-${c.name}`} plain {...(on ? {} : { dimColor: true })} label={on ? L('Retirer') : L('Épingler')} onPress={() => togglePin(c.name)} /></Box>
+                      <Text dimColor>{(c.description ?? '').slice(0, 48)}</Text>
+                    </Box>
+                  )
+                })}
+                {foldBtn('cmds', commands.length, 6)}
+              </Box>
+            ), true)}
+
+            {card('c-plugins', '🧩', 'Plugins', 'Active ou coupe tes plugins. Effet après /reload-plugins.', (
+              <Box flexDirection="column">
+                {plugRows.length === 0 && <Text dimColor>{L('Aucun plugin trouvé dans settings.json.')}</Text>}
+                {plugRows.length > 0 && <Text dimColor>{L('{0} actifs · {1} coupés · {2} à vérifier', plugRows.filter(r => r.state === 'on').length, plugRows.filter(r => r.state === 'off').length, plugRows.filter(r => r.state === 'err' || r.state === 'cfg').length)}</Text>}
+                {folded('plugins', plugRows, 8).map(r => (
+                  <Box key={`plug-${r.id}`} flexDirection="column">
+                    <Box flexDirection="row" alignItems="center">
+                      <Box width={2}><Text color={r.state === 'off' ? '#6b7280' : r.state === 'on' ? '#6fdc8c' : '#f5b942'}>{r.state === 'off' ? '○' : '●'}</Text></Box>
+                      <Box width={24}><Text color={r.state === 'off' ? '#6b7280' : '#e5e7eb'}>{r.id.split('@')[0]}</Text></Box>
+                      <Box width={22}><Text dimColor wrap="truncate">{r.author !== '' ? L('par {0}', r.author) : (r.id.split('@')[1] ?? '').replace('anthropic-plugin-directory', 'anthropic')}</Text></Box>
+                      {r.toggle
+                        ? <Button key={`plugin-${r.id}`} plain {...(r.state === 'off' ? { dimColor: true } : {})} label={plugLabel(r.state)} onPress={() => togglePlugin(r.id)} />
+                        : <Text dimColor>{plugLabel(r.state)}</Text>}
+                    </Box>
+                    {r.reason !== '' && <Box paddingLeft={2}><Text color={r.state === 'err' ? 'error' : '#f5b942'} wrap="truncate">{r.reason}</Text></Box>}
+                  </Box>
+                ))}
+                {foldBtn('plugins', plugRows.length, 8)}
+              </Box>
+            ), true)}
+
+            {card('c-skills', '🛠', 'Skills', 'Active ou coupe chaque skill. Effet après /reload-plugins.', (
+              <Box flexDirection="column">
+                <Text dimColor>{L('{0} actifs · {1} coupés', skillNames.filter(skillOn).length, skillNames.filter(n => !skillOn(n)).length)}</Text>
+                {skillNames.length === 0 && <Text dimColor>{L('Aucun skill trouvé.')}</Text>}
+                {folded('skills', skillNames, 10).map(n => (
+                  <Box key={`skill-${n}`} flexDirection="column">
+                  <Box flexDirection="row" alignItems="center">
+                    <Box width={2}><Text color={skillOn(n) ? '#6fdc8c' : '#6b7280'}>{skillOn(n) ? '●' : '○'}</Text></Box>
+                    <Box width={34}><Text color={skillOn(n) ? '#e5e7eb' : '#6b7280'}>{n}</Text></Box>
+                    {isPluginSkill(n)
+                      ? <Text dimColor wrap="truncate">{byAuthor(n) !== '' ? L('par {0}', byAuthor(n)) : L('via le plugin')}</Text>
+                      : <Button key={`skillbtn-${n}`} plain {...(skillOn(n) ? {} : { dimColor: true })} label={skillState(n)} onPress={() => toggleSkill(n)} />}
+                  </Box>
+                  {modes[n] === 'manual' && <Box paddingLeft={2}><Text dimColor>{L('toi seul : Claude ne le lance jamais de lui-même')}</Text></Box>}
+                  {modes[n] === 'model' && <Box paddingLeft={2}><Text dimColor>{L('Claude seul : tu ne peux pas le lancer à la main')}</Text></Box>}
+                  </Box>
+                ))}
+                {foldBtn('skills', skillNames.length, 10)}
+                <Text dimColor>{L('Les skills perso et de projet sont pris en compte seuls. Un skill de plugin se coupe avec son plugin (carte Plugins), après /reload-plugins.')}</Text>
+                <Button key="skillsrefresh" plain label={L('↻ Actualiser la liste')} onPress={async () => { await pluginList($, true); update($, ui, x => ({ ...x })) }} />
+              </Box>
+            ), true)}
 
             <Box flexDirection="row" gap={3}>
               <Button key="reset-all" plain onPress={() => resetLook()}><Text dimColor>{L('↺ Tout remettre par défaut')}</Text></Button>
@@ -1216,7 +1557,8 @@ export const register: Register = (on, options: Options) => {
     const ran = await next(e)
     const failed = ran?.deny !== undefined || ran?.isError === true
     await feel($, failed ? 'tool.error' : 'tool.ok')
-    await count($, x => ({ ...x, tools: x.tools + 1, errors: x.errors + (failed ? 1 : 0) }))
+    // streak = erreurs d'outil d'affilée (un refus de permission n'en est pas une) : sert au voyant « ça coince ».
+    await count($, x => ({ ...x, tools: x.tools + 1, errors: x.errors + (failed ? 1 : 0), streak: ran?.isError === true ? x.streak + 1 : failed ? x.streak : 0 }))
     return ran
   }).catch(($, e, next) => next(e))
 
@@ -1225,9 +1567,10 @@ export const register: Register = (on, options: Options) => {
     const ran = await next(e)
     const name = String(e.command ?? '').replace(/^\//, '').toLowerCase()
     const arg = String(e.args ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? ''
-    if ((name === 'effort' || name === 'advisor') && arg !== '') {
+    if ((name === 'effort' || name === 'advisor' || name === 'model') && arg !== '') {
       await update($, chosen, c => ({ ...c, [name]: arg === 'auto' ? '' : arg })).catch(() => undefined)
     }
+    if (name === 'ponytail:ponytail' && arg !== '') await update($, chosen, c => ({ ...c, ponytail: arg })).catch(() => undefined)
     if (name === 'caveman:caveman' || name === 'caveman') await update($, chosen, c => ({ ...c, caveman: 'on' })).catch(() => undefined)
     return ran
   }).catch(($, e, next) => next(e))

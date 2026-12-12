@@ -1,6 +1,6 @@
 {
   "name": "statusband",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A live status band above the Claude Code prompt: model, effort, advisor, project and git branch, cost, prompt cache, context and 5 h / 7 day limits, plus an animated companion you can dress up. English and French.",
   "license": "MIT",
   "keywords": [
