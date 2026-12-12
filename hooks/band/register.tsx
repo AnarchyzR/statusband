@@ -6,7 +6,8 @@ import type { Flags } from './avatar'
 import { SLOTS, toggleWear, WARDROBE, wearOf } from './wardrobe'
 import { BAR_STYLES, barGlyph, layoutOf, layoutPreview, LAYOUTS, PREVIEW_H, PREVIEW_W } from './previews'
 import type { Mood, MoodEvent } from './avatar'
-import { applyLook, BACKGROUNDS, FONTS, settingsPath, restoreLook } from './look'
+import { applyLook, BACKGROUNDS, FONTS, settingsPaths, restoreLook } from './look'
+import type { Platform } from './look'
 import type { Snap } from './types'
 import {
   ADVISORS, advisorId, advisorName, baseName, cacheState, cells, compactLevel, contextPct, effortColor, effortLabel, effortOf,
@@ -27,7 +28,8 @@ const STATS0 = { turns: 0, tools: 0, errors: 0, streak: 0, turnStart: 0, lastTur
 const stats = atom({ plugin: 'statusband', key: 'stats' } as const, STATS0)
 const count = ($: EngineInterface, f: (x: typeof STATS0) => typeof STATS0) => update($, stats, x => f({ ...STATS0, ...x })).catch(() => undefined)
 // Choix « pour cette session seulement » (/effort, /advisor) : ils n'écrivent pas settings.json, on les retient au passage de la commande.
-const chosen = atom({ plugin: 'statusband', key: 'chosen' } as const, { effort: '', advisor: '', caveman: '', model: '', ponytail: '' })
+const CHOSEN0 = { effort: '', advisor: '', caveman: '', model: '', ponytail: '' }
+const chosen = atom({ plugin: 'statusband', key: 'chosen' } as const, CHOSEN0)
 // Dernière sortie de chaque widget perso (lancés hors rendu : au début de session et après chaque tour).
 const outputs = atom({ plugin: 'statusband', key: 'outputs' } as const, {} as Record<string, string>)
 const mood = atom({ plugin: 'statusband', key: 'mood' } as const, { state: 'hello' as Mood, errors: 0 })
@@ -47,7 +49,7 @@ const home = async ($: EngineInterface) => (await $.env.get('HOME')) ?? (await $
 const claudeDir = async ($: EngineInterface) => (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${await home($)}/.claude`
 
 // Plugins : `claude plugin list --json` (source officielle, ~1,3 s) gardé 30 s ; sinon null et on lit settings.json.
-type PlugInfo = { id: string; enabled: boolean; scope?: string; installPath?: string; hasUserConfig?: boolean; requiredByOrganization?: boolean; errors?: string[]; notes?: string[] }
+type PlugInfo = { id: string; enabled: boolean; version?: string; scope?: string; installPath?: string; hasUserConfig?: boolean; requiredByOrganization?: boolean; errors?: string[]; notes?: string[] }
 let plugCache: { at: number; list: PlugInfo[] | null } | null = null
 async function pluginList($: EngineInterface, force = false): Promise<PlugInfo[] | null> {
   const now = await $.clock.now()
@@ -65,9 +67,22 @@ async function pluginList($: EngineInterface, force = false): Promise<PlugInfo[]
   return list
 }
 
-// Mise à jour du plugin : on lit un seul fichier public (le plugin.json du dépôt GitHub), rien n'est envoyé. Au plus une fois toutes les 6 h ; désactivable dans les réglages.
+// Mise à jour du plugin : on lit deux fichiers publics du dépôt GitHub (plugin.json, puis le CHANGELOG si une version est sortie), rien n'est envoyé. Au plus une fois toutes les 6 h ; désactivable dans les réglages.
 const REPO_MANIFEST = 'https://raw.githubusercontent.com/AnarchyzR/statusband/main/.claude-plugin/plugin.json'
-type Upd = { current: string; latest: string; state: 'new' | 'busy' | 'done' | 'err'; msg: string }
+type Upd = { current: string; latest: string; state: 'new' | 'busy' | 'done' | 'err'; msg: string; notes?: string[] }
+
+// Ce qui change dans une version : les lignes « - … » de sa section du CHANGELOG (4 au plus), sans la mise en forme Markdown.
+export function changelogNotes(md: string, version: string): string[] {
+  const at = md.split(/\r?\n/)
+  const start = at.findIndex(l => l.startsWith(`## [${version}]`))
+  if (start < 0) return []
+  const out: string[] = []
+  for (const l of at.slice(start + 1)) {
+    if (l.startsWith('## ')) break
+    if (/^\s*[-*] /.test(l)) out.push(l.replace(/^\s*[-*] /, '').replace(/[`*_]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').slice(0, 160))
+  }
+  return out.slice(0, 4)
+}
 let upd: Upd | null = null
 const isNewer = (a: string, b: string) => {
   const x = a.split('.').map(Number)
@@ -92,6 +107,11 @@ async function checkUpdate($: EngineInterface, force = false): Promise<string> {
     const latest = String(JSON.parse(r.text).version ?? '')
     const current = await ownVersion($, force)
     upd = /^\d+\.\d+\.\d+$/.test(latest) && current !== '' && isNewer(latest, current) ? { current, latest, state: 'new', msg: '' } : null
+    if (upd) {
+      // Ce qui change, montré avant d'installer (sans CHANGELOG joignable : la version seule, comme avant).
+      const log = await $.http.fetch(url.replace(/\.claude-plugin\/plugin\.json$/, 'CHANGELOG.md'), { timeoutMs: 5000 }).catch(() => null)
+      if (log?.ok && upd) upd = { ...upd, notes: changelogNotes(log.text, latest) }
+    }
     return ''
   } catch (err) {
     upd = null // hors ligne ou GitHub injoignable : la barre ne dit rien (seul « Vérifier maintenant » explique)
@@ -270,11 +290,24 @@ async function readExtras($: EngineInterface): Promise<{ settings: unknown; advi
 const langNow = async ($: EngineInterface) => langOf(await $.store.get('lang').catch(() => ''), (await readExtras($).catch(() => ({ settings: null }))).settings)
 
 // Où VS Code range les réglages de l'utilisateur sur cette machine.
-async function vscodeSettings($: EngineInterface): Promise<string> {
+let platformMemo: Platform | null = null
+async function platformOf($: EngineInterface): Promise<Platform> {
+  if (platformMemo) return platformMemo
   const windows = (await $.env.get('APPDATA')) !== undefined || (await $.env.get('OS')) === 'Windows_NT'
-  const mac = !windows && (await $.process.run(['uname'])).stdout.trim() === 'Darwin'
+  const mac = !windows && (await $.process.run(['uname']).catch(() => ({ stdout: '' }))).stdout.trim() === 'Darwin'
+  platformMemo = windows ? 'windows' : mac ? 'mac' : 'linux'
+  return platformMemo
+}
+
+// Le settings.json du premier éditeur trouvé : VS Code, puis Insiders, VSCodium, Cursor, Windsurf.
+// Aucun : VS Code tourne sans doute à distance (Remote-SSH, WSL, conteneur), et ses réglages sont sur l'autre machine.
+async function vscodeSettings($: EngineInterface): Promise<string> {
   const env = { APPDATA: await $.env.get('APPDATA'), HOME: await home($), XDG_CONFIG_HOME: await $.env.get('XDG_CONFIG_HOME') }
-  return settingsPath(windows ? 'windows' : mac ? 'mac' : 'linux', env)
+  const paths = settingsPaths(await platformOf($), env)
+  for (const path of paths) {
+    if ((await $.fs.read(path).then(() => true, () => false))) return path
+  }
+  throw new Error(`NO_VSCODE_SETTINGS ${paths[0]}`)
 }
 
 // Avatars perso : les fichiers .svg déposés dans ~/.claude/statusband/avatars.
@@ -312,6 +345,41 @@ const pickJsonScript = (file: string, title: string) =>
   "if ($d.ShowDialog($o) -eq 'OK') { $d.FileName }"
 // Le temps de choisir : 10 minutes au plus.
 const DIALOG_MS = 600000
+
+// Linux (zenity, sinon kdialog) et macOS (osascript) : la même fenêtre de choix que sous Windows.
+// ok = false : aucune fenêtre possible ici (outil absent, pas d'écran, session distante) ; paths vide : annulé.
+type Kind = 'svg' | 'dir' | 'json'
+const asQuote = (t: string) => `"${t.replace(/[\\"]/g, '\\$&')}"`
+function nativeDialogs(platform: Platform, kind: Kind, title: string, start: string): string[][] {
+  if (platform === 'mac') {
+    const where = start ? ` default location (POSIX file ${asQuote(start)})` : ''
+    const body = kind === 'dir'
+      ? [`return POSIX path of (choose folder with prompt ${asQuote(title)}${where})`]
+      : kind === 'json'
+        ? [`return POSIX path of (choose file with prompt ${asQuote(title)} of type {"json", "public.json"}${where})`]
+        : [`set fs to choose file with prompt ${asQuote(title)} of type {"svg", "public.svg-image"} with multiple selections allowed${where}`,
+            'set out to ""', 'repeat with f in fs', 'set out to out & POSIX path of f & linefeed', 'end repeat', 'return out']
+    return [['osascript', ...body.flatMap(l => ['-e', l])]]
+  }
+  const dir = kind === 'json' ? start.replace(/\/[^/]*$/, '') : start
+  const zenity = ['zenity', '--file-selection', '--title', title, ...(kind === 'dir' ? ['--directory'] : []),
+    ...(kind === 'svg' ? ['--multiple', '--separator=\n', '--file-filter=SVG | *.svg'] : kind === 'json' ? ['--file-filter=JSON | *.json'] : []),
+    ...(start ? [`--filename=${kind === 'json' ? start : `${dir}/`}`] : [])]
+  const kdialog = kind === 'dir' ? ['kdialog', '--title', title, '--getexistingdirectory', start || '.']
+    : ['kdialog', '--title', title, ...(kind === 'svg' ? ['--multiple', '--separate-output'] : []), '--getopenfilename', start || '.', kind === 'svg' ? '*.svg' : '*.json']
+  return [zenity, kdialog]
+}
+async function pickNative($: EngineInterface, kind: Kind, title: string, start: string): Promise<{ ok: boolean; paths: string[] }> {
+  for (const cmd of nativeDialogs(await platformOf($), kind, title, start)) {
+    const done = await $.process.run(cmd, { timeoutMs: DIALOG_MS }).catch(() => null)
+    if (done === null) continue // outil absent : on essaie le suivant
+    const paths = done.stdout.split(/\r?\n/).map(l => l.trim()).filter(l => l !== '')
+    if (done.exitCode === 0) return { ok: true, paths }
+    // Annulé par l'utilisateur : zenity et kdialog sortent en 1 sans message, osascript dit « User canceled (-128) ».
+    if ((done.exitCode === 1 && done.stderr.trim() === '') || /-128/.test(done.stderr)) return { ok: true, paths: [] }
+  }
+  return { ok: false, paths: [] }
+}
 const runDialog = ($: EngineInterface, script: string) =>
   $.process.run(['powershell', '-NoProfile', '-STA', '-Command', script], { timeoutMs: DIALOG_MS })
 
@@ -404,7 +472,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const s: Snap = { ...live, usage: withLimits(live.usage, saved.usage), model: live.model || saved.model, folder: live.folder || saved.folder, branch: saved.branch, dirty: saved.dirty, ahead: saved.ahead, behind: saved.behind }
       const now = await $.clock.now()
       const extras = await readExtras($)
-      const pick1 = await read($, chosen).catch(() => ({ effort: '', advisor: '', caveman: '', model: '', ponytail: '' }))
+      const pick1 = { ...CHOSEN0, ...(await read($, chosen).catch(() => CHOSEN0)) } // un état d'une version plus ancienne n'a pas tous les champs
       const { settings, ponytail } = extras
       const advisor = pick1.advisor !== '' ? advisorName(pick1.advisor) : extras.advisor
       const advisorKey = pick1.advisor !== '' ? advisorId(pick1.advisor) : extras.advisorKey
@@ -412,7 +480,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const menu = state.menu
       const branches = state.branches ?? []
       // Réglages simples : la valeur choisie dans cette session, sinon celle du store, sinon le défaut.
-      const pref = async (k: string, d: string) => (state.prefs?.[k] ?? (await $.store.get(k)) ?? '') || d
+      const pref = async (k: string, d: string): Promise<string> => String((state.prefs?.[k] ?? (await $.store.get(k)) ?? '') || d)
       // Mise en page ; le terminal garde la fiche tant qu'on n'a rien choisi (les puces y dessineraient des cadres de 3 lignes).
       const lang = langOf(await pref('lang', ''), extras.settings)
       // shortcut: les textes venus de l'utilisateur (branches, widgets) passent aussi par L ; seul un nom identique à un texte français serait traduit.
@@ -424,12 +492,12 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const motion = await pref('motion', 'normal')
       const widgets = new Set((await pref('widgets', '')).split(',').filter(Boolean))
       // Taille du HUD : petite, normale ou grande (avatar et longueur des jauges).
-      const scale = state.scale || (await $.store.get('scale')) || 'm'
+      const scale = String(state.scale || (await $.store.get('scale')) || 'm')
       // Réglage fin (boutons − / +) s'il existe, sinon le préréglage choisi.
       const avatarPx = Number(await pref('avatarpx', '')) || (({ s: 64, m: 96, l: 128, xl: 160 } as Record<string, number>)[await pref('avatarsize', 'm')] ?? 96)
       const barCells = Number(await pref('barcells', '')) || (scale === 's' ? 6 : scale === 'l' ? 18 : 10)
       // Éléments masqués par l'utilisateur (liste « model,cost,… ») ; '?' = pas encore lu dans le store.
-      const hidden = new Set((state.hidden !== '?' && state.hidden !== undefined ? state.hidden : ((await $.store.get('hidden')) ?? '')).split(',').filter(Boolean))
+      const hidden = new Set(String(state.hidden !== '?' && state.hidden !== undefined ? state.hidden : ((await $.store.get('hidden')) ?? '')).split(',').filter(Boolean))
       // Barre réduite sur une ligne : choix mémorisé entre les sessions.
       const collapsed = (state.collapsed || (await $.store.get('collapsed')) || '') === '1'
       const pal: Palette = paletteOf(state.palette || (await $.store.get('palette')) || options.palette)
@@ -582,8 +650,12 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const pickWidgetsFile = async () => {
         const path = await widgetsFile($)
         if (!(await $.fs.exists(path).catch(() => false))) await $.fs.write(path, `${JSON.stringify(widgetsExample(L), null, 2)}\n`)
-        if ((await $.env.get('APPDATA')) === undefined) return openWidgetsFile()
-        const done = await runDialog($, pickJsonScript(path.split('/').join('\\'), L('Fichier de widgets statusband'))).catch(err => ({ exitCode: 1, stdout: '', stderr: String(err) }))
+        let done: { exitCode: number; stdout: string; stderr?: string }
+        if ((await $.env.get('APPDATA')) === undefined) {
+          const got = await pickNative($, 'json', L('Fichier de widgets statusband'), path)
+          if (!got.ok) return openWidgetsFile()
+          done = { exitCode: 0, stdout: got.paths[0] ?? '' }
+        } else done = await runDialog($, pickJsonScript(path.split('/').join('\\'), L('Fichier de widgets statusband'))).catch(err => ({ exitCode: 1, stdout: '', stderr: String(err) }))
         const chosenFile = done.stdout.trim()
         if (done.exitCode !== 0) {
           $.ui.toast(L('Fenêtre impossible : {0}', (done.stderr || '').slice(0, 90)))
@@ -604,7 +676,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         const file = windows ? path.split('/').join('\\') : path
         const unsafe = windows && /[&|<>^%"]/.test(file)
         const done = unsafe ? { exitCode: 1 } : await $.process.run(windows ? ['cmd', '/c', 'code', '-r', file] : ['code', '-r', file], { timeoutMs: 15000 }).catch(() => ({ exitCode: 1 }))
-        if (done.exitCode !== 0) await $.process.run(windows ? ['notepad', file] : ['xdg-open', file]).catch(() => $.ui.toast(L('Fichier : {0}', path)))
+        if (done.exitCode !== 0) await $.process.run(windows ? ['notepad', file] : [(await platformOf($)) === 'mac' ? 'open' : 'xdg-open', file]).catch(() => $.ui.toast(L('Fichier : {0}', path)))
       }
       const reloadWidgets = async () => {
         await runCustomWidgets($)
@@ -677,7 +749,19 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         const windows = (await $.env.get('APPDATA')) !== undefined
         const dir = await avatarDir($)
         if (!windows) {
-          $.ui.toast(L('Copie tes .svg dans {0}', dir))
+          const got = await pickNative($, 'svg', L('Ajouter des compagnons (.svg)'), await home($) ?? '')
+          if (!got.ok) {
+            $.ui.toast(L('Copie tes .svg dans {0}', dir))
+            return
+          }
+          const names: string[] = []
+          for (const f of got.paths.filter(x => /\.svg$/i.test(x))) {
+            const name = f.split(/[\\/]/).pop()!
+            await $.fs.write(`${dir}/${name}`, await $.fs.read(f)).then(() => names.push(name), () => undefined)
+          }
+          if (names.length === 0) return
+          await setAvatar(`custom:${names[0]}`)
+          $.ui.toast(names.length === 1 ? L('{0} ajouté et choisi', customLabel(names[0]!)) : L('{0} compagnons ajoutés', names.length))
           return
         }
         const done = await runDialog($, pickSvgScript(dir.split('/').join('\\'), L('Ajouter des compagnons (.svg)'))).catch(err => ({ exitCode: 1, stdout: '', stderr: String(err) }))
@@ -691,7 +775,12 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       }
       const chooseAvatarDir = async () => {
         if ((await $.env.get('APPDATA')) === undefined) {
-          $.ui.toast(L('Choix du dossier : Windows seulement pour l’instant'))
+          const got = await pickNative($, 'dir', L('Dossier de tes compagnons (.svg)'), await avatarDir($))
+          if (!got.ok) $.ui.toast(L('Pas de fenêtre de choix ici : copie tes .svg dans {0}', await avatarDir($)))
+          else if (got.paths[0]) {
+            await setPref('avatardir', got.paths[0])
+            $.ui.toast(L('Compagnons lus dans {0}', got.paths[0]))
+          }
           return
         }
         const done = await runDialog($, pickDirScript((await avatarDir($)).split('/').join('\\'), L('Dossier de tes compagnons (.svg)'))).catch(err => ({ exitCode: 1, stdout: '', stderr: String(err) }))
@@ -734,7 +823,9 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           $.ui.toast(L('Apparence : {0}', message.split(' ').map(w => L(w)).join(' ')))
           await update($, ui, x => ({ ...x }))
         } catch (err) {
-          $.ui.toast(L('Apparence impossible : {0}', L(err instanceof Error ? err.message : String(err)).slice(0, 100)))
+          const why = err instanceof Error ? err.message : String(err)
+          if (why.startsWith('NO_VSCODE_SETTINGS ')) $.ui.toast(L('Réglages de VS Code introuvables sur cette machine ({0}). VS Code à distance (Remote-SSH, WSL, conteneur) : ils sont sur ton PC.', why.slice(19)), { timeoutMs: 9000 })
+          else $.ui.toast(L('Apparence impossible : {0}', L(why).slice(0, 100)))
         }
       }
 
@@ -1277,6 +1368,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
               <Box key="updbanner" flexDirection="column" borderStyle="round" borderColor={upd.state === 'err' ? '#f87171' : upd.state === 'done' ? '#6fdc8c' : '#fbbf24'} paddingX={1}>
                 <Text bold>{L('Une nouvelle version de statusband est sortie sur GitHub')}</Text>
                 <Text dimColor>{L('Installée : {0} · Disponible : {1}', upd.current, upd.latest)}</Text>
+                {(upd.notes ?? []).length > 0 && <Text bold>{L('Ce qui change :')}</Text>}
+                {(upd.notes ?? []).map((n, i) => <Text key={`updnote-${i}`} dimColor>{`· ${n}`}</Text>)}
                 {updNode()}
               </Box>
             )}
@@ -1581,7 +1674,10 @@ export const register: Register = (on, options: Options) => {
       await setTask($, '')
       const at = await $.clock.now()
       await count($, x => ({ ...x, lastTurnMs: x.turnStart > 0 ? at - x.turnStart : 0 }))
-      await refresh($)
+      // La fin du tour passe d'abord : git, usage.json et les widgets perso (5 s chacun au plus) ne la retiennent plus.
+      const out = await next(e)
+      void refresh($).catch(() => undefined)
+      return out
     }
     return next(e)
   }).catch(($, e, next) => next(e))

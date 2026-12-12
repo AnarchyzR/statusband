@@ -22,11 +22,16 @@ export const BACKGROUNDS: Record<string, { label: string; colors: [string, strin
 export type Platform = 'windows' | 'mac' | 'linux'
 type Env = Record<string, string | undefined>
 
-export function settingsPath(platform: Platform, env: Env): string {
-  if (platform === 'windows') return `${env.APPDATA}/Code/User/settings.json`
-  if (platform === 'mac') return `${env.HOME}/Library/Application Support/Code/User/settings.json`
-  return `${env.XDG_CONFIG_HOME ?? `${env.HOME}/.config`}/Code/User/settings.json`
+// Éditeurs de la famille VS Code, dans l'ordre où on les cherche (le premier dont le settings.json existe).
+export const EDITORS = ['Code', 'Code - Insiders', 'VSCodium', 'Cursor', 'Windsurf'] as const
+
+export function settingsPath(platform: Platform, env: Env, editor: string = 'Code'): string {
+  if (platform === 'windows') return `${env.APPDATA}/${editor}/User/settings.json`
+  if (platform === 'mac') return `${env.HOME}/Library/Application Support/${editor}/User/settings.json`
+  return `${env.XDG_CONFIG_HOME ?? `${env.HOME}/.config`}/${editor}/User/settings.json`
 }
+
+export const settingsPaths = (platform: Platform, env: Env): string[] => EDITORS.map(e => settingsPath(platform, env, e))
 
 export function applyLook(raw: string, kind: string, value: string): { text: string; message: string } {
   let data: Record<string, unknown>

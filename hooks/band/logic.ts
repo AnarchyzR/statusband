@@ -62,7 +62,7 @@ export function modelName(m: unknown): string {
   const o = (m ?? {}) as { displayName?: string; display_name?: string; id?: string }
   const id = typeof m === 'string' ? m : o.displayName ?? o.display_name ?? o.id ?? ''
   const r = /claude-([a-z]+)-(\d+)-(\d+)/i.exec(id)
-  return r ? `${r[1][0].toUpperCase()}${r[1].slice(1)} ${r[2]}.${r[3]}` : id
+  return r ? `${r[1]!.charAt(0).toUpperCase()}${r[1]!.slice(1)} ${r[2]}.${r[3]}` : id
 }
 
 // Contexte en % calculé sur tokens/window : null tant qu'aucune requête n'est partie.
@@ -132,8 +132,8 @@ export function parseGit(out: string): { branch: string; dirty: number; ahead: n
 
 // L'usage le plus frais, sans perdre les limites 5 h / 7 j déjà connues quand il n'en porte pas encore
 // (juste après /reload-plugins, l'usage n'a que le contexte jusqu'à la prochaine réponse de l'API).
-type Usage = { rateLimits?: unknown[] } & Record<string, unknown>
-export function withLimits<U extends Usage | null>(fresh: U, known: U): U {
+type UsageLike = { rateLimits?: unknown[] } & Record<string, unknown>
+export function withLimits<U extends UsageLike | null>(fresh: U, known: U): U {
   if (!fresh) return known
   return fresh.rateLimits && fresh.rateLimits.length > 0 ? fresh : ({ ...fresh, rateLimits: known?.rateLimits } as U)
 }

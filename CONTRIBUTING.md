@@ -20,7 +20,7 @@ Open an [issue](https://github.com/AnarchyzR/statusband/issues) and include:
    ```
    claude plugin validate .
    claude plugin test .
-   node --test hooks/band/logic.check.ts
+   node --test tests/logic.check.ts
    ```
 
    All of them must pass.

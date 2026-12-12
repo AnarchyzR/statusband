@@ -1,16 +1,16 @@
-import { readAnchors, SLOTS, toggleWear, WARDROBE, wearOf, wearSvg } from './wardrobe.ts'
-import { EN, langOf, tr } from './i18n.ts'
+import { readAnchors, SLOTS, toggleWear, WARDROBE, wearOf, wearSvg } from '../hooks/band/wardrobe.ts'
+import { EN, langOf, tr } from '../hooks/band/i18n.ts'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AVATARS, avatarOf, avatarSvg, calm, CHARS, customSvg, faceOf, still, MOOD_ALT, MOOD_LABEL, nextMood, safeSvg, taskOf, TASK_LABEL, GALLERY } from './avatar.ts'
-import { BAR_STYLES, barGlyph, layoutPreview, LAYOUTS } from './previews.ts'
-import type { Mood, MoodState } from './avatar.ts'
-import { applyLook, BACKGROUNDS, FONTS, settingsPath, restoreLook } from './look.ts'
+import { AVATARS, avatarOf, avatarSvg, calm, CHARS, customSvg, faceOf, still, MOOD_ALT, MOOD_LABEL, nextMood, safeSvg, taskOf, TASK_LABEL, GALLERY } from '../hooks/band/avatar.ts'
+import { BAR_STYLES, barGlyph, layoutPreview, LAYOUTS } from '../hooks/band/previews.ts'
+import type { Mood, MoodState } from '../hooks/band/avatar.ts'
+import { applyLook, BACKGROUNDS, FONTS, settingsPath, settingsPaths, restoreLook } from '../hooks/band/look.ts'
 import {
   advisorId, advisorName, ADVISORS, baseName, cacheState, cells, compactLevel, contextPct, effortColor, effortLabel, effortOf,
   fmtCost, fmtTokens, limitOf, modelName, withLimits, PALETTES, paletteOf, parseGit, timeLeft, toneColor,
-} from './logic.ts'
+} from '../hooks/band/logic.ts'
 
 test('modelName', () => {
   assert.equal(modelName('claude-opus-5-5'), 'Opus 5.5')
@@ -291,7 +291,7 @@ test('langue : anglais par défaut, français si Claude Code répond en françai
 })
 
 test('traductions : chaque texte affiché a sa version anglaise', () => {
-  const src = readFileSync(new URL('./register.tsx', import.meta.url), 'utf8')
+  const src = readFileSync(new URL('../hooks/band/register.tsx', import.meta.url), 'utf8')
   assert.equal(/\bL\(`/.test(src), false, 'L() prend un texte fixe, pas un gabarit `…`')
   const wanted = new Set<string>()
   for (const m of src.matchAll(/\bL\((['"])((?:\\.|(?!\1)[^\\])*)\1/g)) wanted.add(m[2]!.replace(/\\'/g, "'"))
@@ -309,4 +309,13 @@ test('traductions : chaque texte affiché a sa version anglaise', () => {
   assert.deepEqual(missing, [])
   assert.ok(wanted.size > 150, `${wanted.size} textes trouvés`)
   assert.match(layoutPreview('haut', false, undefined, tr('en')), />Working</)
+})
+
+test('VS Code et ses cousins : un settings.json par éditeur, VS Code en premier', () => {
+  const win = settingsPaths('windows', { APPDATA: 'C:/Users/u/AppData/Roaming' })
+  assert.equal(win[0], 'C:/Users/u/AppData/Roaming/Code/User/settings.json')
+  assert.ok(win.includes('C:/Users/u/AppData/Roaming/Cursor/User/settings.json'))
+  assert.equal(settingsPaths('linux', { HOME: '/home/u' })[2], '/home/u/.config/VSCodium/User/settings.json')
+  assert.equal(settingsPaths('mac', { HOME: '/Users/u' })[1], '/Users/u/Library/Application Support/Code - Insiders/User/settings.json')
+  assert.equal(settingsPath('linux', { HOME: '/home/u', XDG_CONFIG_HOME: '/x' }), '/x/Code/User/settings.json')
 })

@@ -2,6 +2,18 @@
 
 All notable changes to **statusband** are listed here.
 
+## [1.2.0] - 2026-12-12
+
+Linux and macOS on a par with Windows, and a quicker end of turn.
+
+- File pickers on Linux (`zenity`, then `kdialog`) and macOS (`osascript`): add companions, pick their folder, pick the widgets file. Without a picker, the band says which folder to use.
+- VS Code family: Insiders, VSCodium, Cursor and Windsurf are found too. Remote VS Code (Remote-SSH, WSL, container): a clear message instead of an error.
+- macOS: the widgets file opens with `open` when the `code` command is missing (it tried `xdg-open`).
+- The end of a turn no longer waits for the band: git, `usage.json` and your widgets (up to 5 s each) refresh right after.
+- Before an update, the settings window lists what changes, from that version's CHANGELOG section.
+- A session started on an older version keeps working after the update (missing fields get their defaults); the state types are up to date.
+- Tests: they pass on Linux and macOS too (Windows-style test paths), slow tests have more time, `logic.check.ts` moved to `tests/`, new tests for Linux, macOS, Cursor and remote VS Code.
+
 ## [1.1.0] - 2026-12-12
 
 Settings you can read at a glance, and a real view of your plugins and skills.

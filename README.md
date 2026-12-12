@@ -68,7 +68,7 @@ Then type `/reload-plugins` (or restart Claude Code).
 
 statusband tells you when a new version is out: a **🔔 chip** appears in the band, and a banner at the top of the settings window. Click **⬆ 1.x.y available · update**: it installs the new version, checks the result (version and no error) and reloads the plugins. If something goes wrong, the chip says what, and lets you retry.
 
-It checks GitHub at most every 6 hours, and only reads one public file (nothing is sent). Turn it off in the settings (**Updates: No**); **↻ Check now** checks right away.
+It checks GitHub at most every 6 hours, and only reads public files (nothing is sent). When a new version is out, the settings window lists what changes, from its CHANGELOG section, before you install it. Turn it off in the settings (**Updates: No**); **↻ Check now** checks right away.
 
 Without the chip, the same thing by hand:
 
@@ -79,7 +79,7 @@ claude plugin update statusband@statusband
 
 Then `/reload-plugins`. See the [CHANGELOG](CHANGELOG.md) for what changed.
 
-**Requirements:** Claude Code with plugin UI support. Tested with Claude Code 2.1.319 and the VS Code extension 2.1.337, on Windows. The companion needs the VS Code panel or the desktop app (the terminal cannot draw it).
+**Requirements:** Claude Code with plugin UI support. Tested with Claude Code 2.1.319 and the VS Code extension 2.1.337 on Windows; its test suite also passes on Linux with Claude Code 2.1.346. The companion needs the VS Code panel or the desktop app (the terminal cannot draw it).
 
 ## Customize everything
 
@@ -97,7 +97,7 @@ Nearly every part of the band can be changed. Click **⚙** under the companion,
 - **Widgets:** 12 built in, plus any shell command of your own.
 - **Shortcuts:** pin any plugin command as a button.
 - **Plugins and skills:** see what is really on, off or broken, and who made it (see below).
-- **Claude panel (VS Code):** font, font size and background of the whole panel, with a backup and one-click restore.
+- **Claude panel (VS Code):** font, font size and background of the whole panel, with a backup and one-click restore. Works with VS Code, Insiders, VSCodium, Cursor and Windsurf (the first one found). The background colors are VS Code's own (`workbench.colorCustomizations`): they change the side bar and inputs of the whole editor, not only the Claude panel.
 - **Language:** English or Français. By default it follows Claude Code's `language` setting.
 
 </td>
@@ -250,7 +250,7 @@ After a change:
 ```
 claude plugin validate .
 claude plugin test .
-node --test hooks/band/logic.check.ts
+node --test tests/logic.check.ts
 ```
 
 Contributions are welcome: open an issue or a pull request.
@@ -259,7 +259,7 @@ Contributions are welcome: open an issue or a pull request.
 
 ## What the plugin reads, writes and runs
 
-**Network:** one request, to `raw.githubusercontent.com`: the repository's `plugin.json`, to know if a new version is out. Nothing is sent. At most every 6 hours; turn it off in the settings (Updates: No). A widget command can reach the network too.
+**Network:** `raw.githubusercontent.com` only: the repository's `plugin.json`, to know if a new version is out, then its `CHANGELOG.md` when one is, to show what changes. Nothing is sent. statusband never reads your Claude login or token: everything comes from Claude Code's plugin API. At most every 6 hours; turn it off in the settings (Updates: No). A widget command can reach the network too.
 
 **Reads:** `~/.claude/settings.json`, `.ponytail-active`, the widgets file, the avatars folder, VS Code's `settings.json`, and the session usage given by Claude Code. When the settings window is open: each plugin's `plugin.json` (name, author) and the `SKILL.md` header of each skill (first 2,000 characters).
 
@@ -282,7 +282,8 @@ Contributions are welcome: open an issue or a pull request.
 | `claude plugin list --json` | when the settings window is open (8 s max, result kept 30 s) |
 | `claude plugin marketplace update` and `claude plugin update` | on a click of the update chip |
 | `git for-each-ref`, `git switch` | on a click in the branch menu |
-| `powershell` (file pickers), `code` or Notepad | on a click |
+| file pickers: `powershell` (Windows), `zenity` or `kdialog` (Linux), `osascript` (macOS) | on a click |
+| `code`, or Notepad / `xdg-open` / `open` without it | on a click |
 | `uname` | outside Windows, to detect macOS |
 
 **Sends to the conversation:** the commands you click (`/model`, `/effort`, `/advisor`, shortcuts…). "Caveman Off" sends the message `normal answers`, which counts as a turn.
@@ -291,8 +292,9 @@ Contributions are welcome: open an issue or a pull request.
 
 - No companion in the terminal (no SVG there).
 - In the panel, images are not clickable and there is no slider to drag.
-- File pickers are Windows-only. The plugin has only been used on Windows so far.
-- VS Code stable only (`Code/User/settings.json`); Insiders and Cursor are not handled.
+- File pickers on Linux need `zenity` or `kdialog` and a screen; without them (or on a remote server), the band tells you which folder to copy your files into.
+- Remote VS Code (Remote-SSH, WSL, container): the plugin runs on the remote machine, where VS Code's `settings.json` is not; the band says so instead of changing a file with no effect.
+- With several VS Code-family editors installed, the first one found is used (VS Code, Insiders, VSCodium, Cursor, Windsurf).
 - A plugin skill cannot be turned off alone: only with its plugin (Claude Code limit).
 - The plugin states need the `claude` command to be runnable; otherwise the cards use `settings.json` only.
 - It uses Claude Code's plugin UI API, which may change.

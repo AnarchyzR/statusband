@@ -68,7 +68,7 @@ Puis tape `/reload-plugins` (ou relance Claude Code).
 
 statusband te prévient quand une nouvelle version est sortie : une **puce 🔔** apparaît dans la barre, et un bandeau en haut de la fenêtre de réglages. Clique sur **⬆ 1.x.y disponible · mettre à jour** : il installe la nouvelle version, vérifie le résultat (version et aucune erreur) et recharge les plugins. Si quelque chose ne va pas, la puce dit quoi, et te laisse réessayer.
 
-Il regarde GitHub au plus toutes les 6 heures, et ne lit qu'un fichier public (rien n'est envoyé). Pour le couper : réglages, **Mises à jour : Non** ; **↻ Vérifier maintenant** vérifie tout de suite.
+Il regarde GitHub au plus toutes les 6 heures, et ne lit que des fichiers publics (rien n'est envoyé). Quand une version est sortie, la fenêtre de réglages montre ce qui change, tiré de sa section du CHANGELOG, avant que tu l'installes. Pour le couper : réglages, **Mises à jour : Non** ; **↻ Vérifier maintenant** vérifie tout de suite.
 
 Sans la puce, la même chose à la main :
 
@@ -79,7 +79,7 @@ claude plugin update statusband@statusband
 
 Puis `/reload-plugins`. Le [CHANGELOG](CHANGELOG.md) dit ce qui a changé.
 
-**Il faut :** une version de Claude Code qui affiche l'interface des plugins. Testé avec Claude Code 2.1.319 et l'extension VS Code 2.1.337, sous Windows. Le compagnon s'affiche dans le panneau VS Code ou l'application de bureau (le terminal ne sait pas le dessiner).
+**Il faut :** une version de Claude Code qui affiche l'interface des plugins. Testé avec Claude Code 2.1.319 et l'extension VS Code 2.1.337 sous Windows ; ses tests passent aussi sous Linux avec Claude Code 2.1.346. Le compagnon s'affiche dans le panneau VS Code ou l'application de bureau (le terminal ne sait pas le dessiner).
 
 ## Tout se personnalise
 
@@ -97,7 +97,7 @@ Presque tout dans la barre se règle. Clic sur **⚙** sous le compagnon, ou `/s
 - **Widgets :** 12 fournis, plus toutes les commandes que tu veux.
 - **Raccourcis :** épingler une commande de plugin en bouton.
 - **Plugins et skills :** voir ce qui est vraiment actif, coupé ou en erreur, et qui l'a fait (voir plus bas).
-- **Panneau Claude (VS Code) :** police, taille et fond de tout le panneau, avec copie de secours et retour en un clic.
+- **Panneau Claude (VS Code) :** police, taille et fond de tout le panneau, avec copie de secours et retour en un clic. Marche avec VS Code, Insiders, VSCodium, Cursor et Windsurf (le premier trouvé). Les couleurs du fond sont celles de VS Code (`workbench.colorCustomizations`) : elles changent la barre latérale et les champs de tout l'éditeur, pas seulement le panneau Claude.
 - **Langue :** English ou Français. Par défaut, suit le réglage `language` de Claude Code.
 
 </td>
@@ -262,7 +262,7 @@ Après une modification :
 ```
 claude plugin validate .
 claude plugin test .
-node --test hooks/band/logic.check.ts
+node --test tests/logic.check.ts
 ```
 
 Les contributions sont bienvenues : ouvre une issue ou une pull request.
@@ -271,7 +271,7 @@ Les contributions sont bienvenues : ouvre une issue ou une pull request.
 
 ## Ce que le plugin lit, écrit et lance
 
-**Réseau** : une seule requête, vers `raw.githubusercontent.com` : le `plugin.json` du dépôt, pour savoir si une nouvelle version est sortie. Rien n'est envoyé. Au plus toutes les 6 heures ; à couper dans les réglages (Mises à jour : Non). Une commande de widget, elle, peut utiliser le réseau.
+**Réseau** : seulement `raw.githubusercontent.com` : le `plugin.json` du dépôt, pour savoir si une nouvelle version est sortie, puis son `CHANGELOG.md` quand c'est le cas, pour montrer ce qui change. Rien n'est envoyé. statusband ne lit jamais ta connexion ni ton jeton Claude : tout vient de l'API des plugins de Claude Code. Au plus toutes les 6 heures ; à couper dans les réglages (Mises à jour : Non). Une commande de widget, elle, peut utiliser le réseau.
 
 **Lit** : `~/.claude/settings.json`, `.ponytail-active`, le fichier de widgets, le dossier des avatars, le `settings.json` de VS Code,
 et l'usage de la session fourni par Claude Code. Quand la fenêtre de réglages est ouverte : le `plugin.json` de chaque plugin (nom, auteur) et l'en-tête du `SKILL.md` de chaque skill (2 000 premiers caractères).
@@ -295,7 +295,8 @@ et l'usage de la session fourni par Claude Code. Quand la fenêtre de réglages 
 | `claude plugin list --json` | quand la fenêtre de réglages est ouverte (8 s max, résultat gardé 30 s) |
 | `claude plugin marketplace update` et `claude plugin update` | sur un clic de la puce de mise à jour |
 | `git for-each-ref`, `git switch` | sur un clic dans le menu des branches |
-| `powershell` (fenêtres de choix), `code` ou le Bloc-notes | sur un clic |
+| fenêtres de choix : `powershell` (Windows), `zenity` ou `kdialog` (Linux), `osascript` (macOS) | sur un clic |
+| `code`, sinon le Bloc-notes / `xdg-open` / `open` | sur un clic |
 | `uname` | hors Windows, pour reconnaître macOS |
 
 **Envoie dans la conversation** : les commandes sur lesquelles tu cliques (`/model`, `/effort`, `/advisor`, raccourcis…).
@@ -304,8 +305,9 @@ et l'usage de la session fourni par Claude Code. Quand la fenêtre de réglages 
 ## Limites connues
 - Pas de compagnon dans le terminal (pas de SVG).
 - Dans le panneau, on ne peut pas cliquer sur une image, et il n'y a pas de curseur à faire glisser.
-- Fenêtres de choix de fichiers : Windows seulement. Le plugin n'a été utilisé que sous Windows.
-- Seulement VS Code stable (`Code/User/settings.json`) ; Insiders et Cursor non gérés.
+- Fenêtres de choix sous Linux : il faut `zenity` ou `kdialog` et un écran ; sinon (ou sur un serveur distant), la barre dit dans quel dossier copier tes fichiers.
+- VS Code à distance (Remote-SSH, WSL, conteneur) : le plugin tourne sur la machine distante, où le `settings.json` de VS Code n'est pas ; la barre le dit au lieu de modifier un fichier sans effet.
+- Avec plusieurs éditeurs de la famille VS Code installés, le premier trouvé est utilisé (VS Code, Insiders, VSCodium, Cursor, Windsurf).
 - Un skill de plugin ne se coupe pas seul : seulement avec son plugin (limite de Claude Code).
 - L'état des plugins demande que la commande `claude` soit lançable ; sinon les cartes n'utilisent que `settings.json`.
 - Utilise l'API de mods de Claude Code, qui peut évoluer.

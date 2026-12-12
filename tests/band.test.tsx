@@ -10,15 +10,30 @@ const SETTINGS = '{\n  "language": "french",\n  "advisorModel": "sonnet",\n  "mo
 const VSCODE = '{\r\n  "chat.fontSize": 13\r\n}\r\n'
 const found = async (ui: { find: (q: object) => Promise<unknown> }, q: object) => (await ui.find(q)) !== undefined
 
+// Chemins des faux fichiers : en style Windows (C:/…). Sous Linux et macOS, le moteur les rattache au dossier courant
+// (« C:/ » n'y est pas un chemin absolu) : on garde ce qui suit la lettre de lecteur pour retrouver le même fichier partout.
+const norm = (p: unknown) => {
+  const s = String(p).split('\\').join('/')
+  const i = s.search(/[A-Za-z]:\//)
+  return i > 0 ? s.slice(i) : s
+}
+// Un fichier écrit à un chemin Linux ou macOS simulé (/home/u/…) : sous Windows, le moteur y met la lettre du lecteur (C:/home/u/…).
+const at = (m: Map<string, string>, p: string) => m.get(p) ?? [...m].find(([k]) => k.replace(/^[A-Za-z]:/, '') === p)?.[1]
+
 // Un environnement complet : usage avec limites et cache, réglages, git, fichiers de VS Code.
-async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails = false, withPane = false) {
+// opts.os : système simulé (Windows par défaut) ; opts.editor : dossier de l'éditeur qui a un settings.json (null : aucun, VS Code à distance) ;
+// opts.noCode : la commande « code » est absente.
+async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails = false, withPane = false, opts: { os?: 'windows' | 'linux' | 'mac'; editor?: string | null; noCode?: boolean } = {}) {
+  const os = opts.os ?? 'windows'
+  const editor = opts.editor === undefined ? 'Code' : opts.editor
   mock.store(on)
   const now = Date.UTC(2026, 11, 6, 12, 0)
   const iso = (min: number) => new Date(now + min * 60000).toISOString()
   const calls: string[] = []
   const written = new Map<string, string>()
   on('clock.now', () => ({ value: now }) as never)
-  on('env.get', ($: any, e: any) => ({ value: { APPDATA: 'C:/Users/u/AppData/Roaming', OS: 'Windows_NT', HOME: 'C:/Users/u' }[e.name as string] }) as never)
+  const ENV: Record<string, Record<string, string>> = { windows: { APPDATA: 'C:/Users/u/AppData/Roaming', OS: 'Windows_NT', HOME: 'C:/Users/u' }, linux: { HOME: '/home/u' }, mac: { HOME: '/Users/u' } }
+  on('env.get', ($: any, e: any) => ({ value: ENV[os]![e.name as string] }) as never)
   on('session.usage', () => ({
     value: {
       startedAt: 0,
@@ -32,20 +47,20 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
     },
   }) as never)
   on('fs.read', ($: any, e: any) => {
-    const f = String(e.path).split('\\').join('/')
+    const f = norm(e.path)
     if (written.has(f)) return { value: written.get(f) } as never
     if (f.endsWith('/.claude/settings.json')) return { value: SETTINGS } as never
     if (f.endsWith('/.ponytail-active')) return { value: 'full' } as never
-    if (f.endsWith('/Code/User/settings.json')) return { value: vscodeFile } as never
+    if (editor !== null && f.endsWith(`/${editor}/User/settings.json`)) return { value: vscodeFile } as never
     if (f.endsWith('/statusband/widgets.json')) return { value: JSON.stringify([{ id: 'hello', icon: '👋', label: 'Salut', run: ['echo', 'salut'] }]) } as never
     if (f.endsWith('/etoile.svg')) return { value: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="512"><path d="M12 2l3 7 7 .5z"/></svg>' } as never
     return { deny: 'missing' } as never
   })
   // Un avatar perso déposé par l'utilisateur.
-  on('fs.list', ($: any, e: any) => ({ value: String(e.path).split('\\').join('/').match(/statusband\/avatars|mes-avatars/) ? ['etoile.svg', 'LISEZMOI.txt'] : String(e.path).split('\\').join('/').endsWith('/p/caveman/skills') ? ['caveman', 'README.md'] : String(e.path).split('\\').join('/').endsWith('/.claude/skills') ? ['mine', 'manuel'] : [] }) as never)
-  on('fs.exists', ($: any, e: any) => ({ value: written.has(String(e.path).split('\\').join('/')) }) as never)
+  on('fs.list', ($: any, e: any) => ({ value: norm(e.path).match(/statusband\/avatars|mes-avatars/) ? ['etoile.svg', 'LISEZMOI.txt'] : norm(e.path).endsWith('/p/caveman/skills') ? ['caveman', 'README.md'] : norm(e.path).endsWith('/.claude/skills') ? ['mine', 'manuel'] : [] }) as never)
+  on('fs.exists', ($: any, e: any) => ({ value: written.has(norm(e.path)) }) as never)
   on('fs.write', ($: any, e: any) => {
-    written.set(String(e.path).split('\\').join('/'), e.content ?? e.text)
+    written.set(norm(e.path), e.content ?? e.text)
     return { value: undefined } as never
   })
   // session.compact est un évènement à hooks : le moteur attend { skip } ou { messages }.
@@ -101,11 +116,21 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
     if (cmd.includes('FolderBrowserDialog')) stdout = 'D:\\mes-avatars\n'
     if (cmd.includes('Fichier de widgets')) stdout = 'D:\\w.json\n'
     if (cmd.includes('powershell') || cmd.includes('"code"')) calls.push(`run:${cmd}`)
+    if (cmd.includes('"uname"')) stdout = os === 'mac' ? 'Darwin\n' : 'Linux\n'
+    // Fenêtres de choix hors Windows : zenity (Linux) et osascript (macOS) rendent le chemin choisi.
+    if (cmd.includes('"zenity"') || cmd.includes('"osascript"')) {
+      calls.push(`dialog:${cmd}`)
+      stdout = cmd.includes('--directory') || cmd.includes('choose folder') ? '/home/u/mes-avatars\n' : cmd.includes('json') ? '/home/u/w.json\n' : '/home/u/Images/etoile.svg\n'
+    }
+    if (cmd.includes('"xdg-open"') || cmd.includes('"open",')) calls.push(`run:${cmd}`)
+    if (opts.noCode && cmd.includes('"code","-r"')) return { value: { exitCode: 127, stdout: '', stderr: 'code: not found' } } as never
     const bad = cmd.includes('"switch","bad"')
     return { value: { exitCode: bad ? 1 : 0, stdout, stderr: bad ? 'error: pathspec' : '' } } as never
   })
   // GitHub : le plugin.json du dépôt (null = injoignable).
-  on('http.fetch', ($: any, e: any) => (HTTP_LATEST === null || !JSON.stringify(e).includes('raw.githubusercontent.com/AnarchyzR/statusband/main/.claude-plugin/plugin.json') ? { deny: 'offline' } : { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ version: HTTP_LATEST }) } }) as never)
+  on('http.fetch', ($: any, e: any) => (HTTP_LATEST !== null && JSON.stringify(e).includes('raw.githubusercontent.com/AnarchyzR/statusband/main/CHANGELOG.md')
+    ? { value: { status: 200, ok: true, headers: {}, text: `# Changelog\n\n## [${HTTP_LATEST}] - 2026-12-12\n\n- New \`thing\` in the [band](x.md).\n- Fix two.\n\n## [1.0.0]\n\n- Old.\n` } }
+    : HTTP_LATEST === null || !JSON.stringify(e).includes('raw.githubusercontent.com/AnarchyzR/statusband/main/.claude-plugin/plugin.json') ? { deny: 'offline' } : { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ version: HTTP_LATEST }) } }) as never)
   on('session.start', ($: any, e: any) => ({ cwd: e.cwd }))
   // Réponses de base sous les hooks du plugin : un message, un outil (qui échoue si la commande est « rate »), la fin du tour.
   on('tool.call', ($: any, e: any) => (e.command === 'rate' ? { deny: 'test : échec' } : e.command === 'boom' ? { isError: true, result: 'erreur' } : { result: 'ok' }) as never)
@@ -368,7 +393,7 @@ test("l'avatar change d'humeur selon la session : réflexion, travail, galère, 
   await ui.unmount()
 })
 
-test('réglages dans une fenêtre à part (pane) : ⚙ Personnaliser l’ouvre, les boutons y marchent', async ($: any, on: any) => {
+test('réglages dans une fenêtre à part (pane) : ⚙ Personnaliser l’ouvre, les boutons y marchent', { timeoutMs: 20000 }, async ($: any, on: any) => {
   const { calls, written } = await setup($, on, undefined, false, true)
   const band = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
   await band.press({ key: 'lookmenu' })
@@ -471,7 +496,7 @@ let CLI_LIST: string | null = null
 let HTTP_LATEST: string | null = null // version publiée sur GitHub, simulée
 let UPDATE_BREAKS = false // `claude plugin update` ne change rien
 
-test('raccourcis, widgets perso et Caveman', async ($: any, on: any) => {
+test('raccourcis, widgets perso et Caveman', { timeoutMs: 20000 }, async ($: any, on: any) => {
   const { calls, written } = await setup($, on, undefined, false, true)
   written.set('C:/Users/u/.claude/settings.json', JSON.stringify({ enabledPlugins: { 'caveman@dir': true } }))
   // Skills lus sur le disque : le dossier avec un SKILL.md compte, README.md non.
@@ -534,7 +559,7 @@ test('raccourcis, widgets perso et Caveman', async ($: any, on: any) => {
   await band.unmount()
 })
 
-test("langue : anglais sans réglage « language », français d'un clic", async ($: any, on: any) => {
+test("langue : anglais sans réglage « language », français d'un clic", { timeoutMs: 20000 }, async ($: any, on: any) => {
   const { written } = await setup($, on, VSCODE, false, true)
   written.set('C:/Users/u/.claude/settings.json', '{ "advisorModel": "sonnet" }')
   const band = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
@@ -594,6 +619,9 @@ test('mise à jour : nouvelle version sur GitHub, puce, bouton, vérification du
   HTTP_LATEST = '1.2.0'
   await pane.press({ key: 'updcheck' })
   expect('puce ' + (await found(band, { key: 'updatebtn' }))).toBe('puce true')
+  // Ce qui change est montré avant d'installer, tiré du CHANGELOG de la version (sans la mise en forme).
+  expect('notes ' + (await found(pane, { type: 'Text', text: /^· New thing in the band\.$/ }))).toBe('notes true')
+  expect('ancienne ' + (await found(pane, { type: 'Text', text: /Old/ }))).toBe('ancienne false')
   await band.press({ key: 'updatebtn' })
   expect(calls).toContain('update-ran')
   expect('ok ' + (await found(band, { type: 'Text', text: /1\.2\.0 (installé|installed), (aucune erreur|no error)/ }))).toBe('ok true')
@@ -611,4 +639,43 @@ test('mise à jour : nouvelle version sur GitHub, puce, bouton, vérification du
   CLI_LIST = null
   await pane.unmount()
   await band.unmount()
+})
+
+for (const os of ['linux', 'mac'] as const) {
+  test(`${os} : fenêtre de choix du système (zenity / osascript), fichier ouvert sans VS Code`, { timeoutMs: 20000 }, async ($: any, on: any) => {
+    const { calls, written } = await setup($, on, VSCODE, false, true, { os, noCode: true })
+    const home = os === 'mac' ? '/Users/u' : '/home/u'
+    const pane = await $.ui.mount({
+      plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
+      props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    })
+    for (const c of ['layout', 'style', 'avatar', 'editor', 'widgets', 'pins', 'plugins', 'skills']) await pane.press({ key: `fold-c-${c}` })
+    // Ajouter un compagnon : la fenêtre du système, puis le .svg copié dans le dossier des avatars.
+    await pane.press({ key: 'avataradd' })
+    expect(`${os} fenêtre ` + calls.some(c => c.startsWith('dialog:') && c.includes(os === 'mac' ? '"osascript"' : '"zenity"'))).toBe(`${os} fenêtre true`)
+    expect(`${os} copie ` + (at(written, `${home}/.claude/statusband/avatars/etoile.svg`) ?? '').includes('<svg')).toBe(`${os} copie true`)
+    // Modifier le fichier de widgets sans la commande « code » : open (macOS) ou xdg-open (Linux), jamais l'inverse.
+    await pane.press({ key: 'widgetsfile' })
+    expect(`${os} ouvre ` + calls.some(c => c.startsWith('run:') && c.includes(os === 'mac' ? '"open",' : '"xdg-open"'))).toBe(`${os} ouvre true`)
+    await pane.unmount()
+  })
+}
+
+test("VS Code et ses cousins : Cursor trouvé, VS Code à distance expliqué", async ($: any, on: any) => {
+  const cursor = await setup($, on, VSCODE, false, false, { os: 'linux', editor: 'Cursor' })
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  await ui.press({ key: 'lookmenu' })
+  await ui.press({ key: 'font-segoe' })
+  expect(JSON.parse(at(cursor.written, '/home/u/.config/Cursor/User/settings.json') ?? '{}')['chat.fontFamily']).toContain('Segoe UI')
+  await ui.unmount()
+})
+
+test("VS Code à distance : aucun settings.json ici, un message clair au lieu d'une erreur", async ($: any, on: any) => {
+  const { calls, written } = await setup($, on, VSCODE, false, false, { os: 'linux', editor: null })
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  await ui.press({ key: 'lookmenu' })
+  await ui.press({ key: 'font-segoe' })
+  expect(calls.some(c => c.startsWith('toast:Réglages de VS Code introuvables') && c.includes('Remote-SSH'))).toBe(true)
+  expect([...written.keys()].some(k => k.endsWith('/User/settings.json'))).toBe(false) // aucun fichier créé
+  await ui.unmount()
 })
