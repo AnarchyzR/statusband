@@ -2,6 +2,12 @@
 
 All notable changes to **statusband** are listed here.
 
+## [1.2.1] - 2026-12-12
+
+- Settings window: it no longer opens empty. The plugin and skill lists (`claude plugin list`, several seconds on Windows, and one file per skill) are read outside the drawing, then shown when ready ("Reading plugins…" meanwhile). Before, the drawing waited for them, and a drawing held too long was dropped until the panel was resized.
+- Adding a companion, turning a plugin or skill on or off: the band and the window update without waiting for that list.
+- New test: a slow `claude plugin list` no longer delays the window.
+
 ## [1.2.0] - 2026-12-12
 
 Linux and macOS on a par with Windows, and a quicker end of turn.

@@ -31,7 +31,7 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
   const iso = (min: number) => new Date(now + min * 60000).toISOString()
   const calls: string[] = []
   const written = new Map<string, string>()
-  on('clock.now', () => ({ value: now }) as never)
+  const clock = mock.clock(on, { now }) // l'heure ne bouge que si le test l'avance ; les attentes ($.clock.after) aussi
   const ENV: Record<string, Record<string, string>> = { windows: { APPDATA: 'C:/Users/u/AppData/Roaming', OS: 'Windows_NT', HOME: 'C:/Users/u' }, linux: { HOME: '/home/u' }, mac: { HOME: '/Users/u' } }
   on('env.get', ($: any, e: any) => ({ value: ENV[os]![e.name as string] }) as never)
   on('session.usage', () => ({
@@ -99,12 +99,13 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
   on('session.model', () => ({ value: 'claude-opus-5-5' }) as never)
   on('session.cwd', () => ({ value: 'C:/Users/u/demo' }) as never)
   // git : « status -b » (branche main, 2 fichiers modifiés, 1 commit d'avance, 3 de retard), liste des branches, changement de branche.
-  on('process.run', ($: any, e: any) => {
+  on('process.run', async ($: any, e: any) => {
     const cmd = JSON.stringify(e)
     let stdout = 'main\n'
     if (cmd.includes('"status"')) stdout = '## main...origin/main [ahead 1, behind 3]\n M a.lua\n?? b.lua\n'
     if (cmd.includes('for-each-ref')) stdout = 'main\ndev\nfeature/x\n'
     if (cmd.includes('"plugin","list"') && CLI_LIST !== null) stdout = CLI_LIST
+    if (cmd.includes('"plugin","list"') && CLI_SLOW_MS > 0) await clock.sleep(CLI_SLOW_MS) // `claude plugin list` lent, comme sous Windows
     if (cmd.includes('"plugin","update"')) {
       calls.push('update-ran')
       if (!UPDATE_BREAKS && CLI_LIST !== null && HTTP_LATEST !== null) CLI_LIST = CLI_LIST.replace(/"version":"[^"]+"/, `"version":"${HTTP_LATEST}"`)
@@ -136,7 +137,7 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
   on('tool.call', ($: any, e: any) => (e.command === 'rate' ? { deny: 'test : échec' } : e.command === 'boom' ? { isError: true, result: 'erreur' } : { result: 'ok' }) as never)
   on('turn.complete', () => ({ text: '' }) as never)
   await $.session.start({ cwd: 'C:/Users/u/demo', surface: null } as never)
-  return { calls, written }
+  return { calls, written, clock }
 }
 
 test('le tableau de bord affiche tout, sur VS Code et dans le terminal', async ($: any, on: any) => {
@@ -493,6 +494,7 @@ test('réglages dans une fenêtre à part (pane) : ⚙ Personnaliser l’ouvre, 
 
 // Réponse simulée de `claude plugin list --json` (null = commande absente : repli sur settings.json).
 let CLI_LIST: string | null = null
+let CLI_SLOW_MS = 0 // délai simulé de `claude plugin list`
 let HTTP_LATEST: string | null = null // version publiée sur GitHub, simulée
 let UPDATE_BREAKS = false // `claude plugin update` ne change rien
 
@@ -678,4 +680,31 @@ test("VS Code à distance : aucun settings.json ici, un message clair au lieu d'
   expect(calls.some(c => c.startsWith('toast:Réglages de VS Code introuvables') && c.includes('Remote-SSH'))).toBe(true)
   expect([...written.keys()].some(k => k.endsWith('/User/settings.json'))).toBe(false) // aucun fichier créé
   await ui.unmount()
+})
+
+test('fenêtre de réglages : un `claude plugin list` lent ne la laisse plus vide', { timeoutMs: 30000 }, async ($: any, on: any) => {
+  const { clock } = await setup($, on, VSCODE, false, true)
+  CLI_LIST = JSON.stringify([{ id: 'lent@dir', enabled: true, scope: 'user' }])
+  CLI_SLOW_MS = 4000
+  try {
+    const t = Date.now()
+    const pane = await $.ui.mount({
+      plugin: 'statusband', surface: 'vscode', component: 'Pane', requestId: 'statusband-settings',
+      props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    })
+    for (const c of ['plugins', 'skills']) await pane.press({ key: `fold-c-${c}` })
+    // Dessinée tout de suite, avec ses boutons, pendant que la liste se lit.
+    expect('vite ' + (Date.now() - t < 2500)).toBe('vite true') // avant : attendait toute la lecture
+    expect('boutons ' + (await found(pane, { key: 'show-cost' }))).toBe('boutons true')
+    expect('lecture ' + (await found(pane, { type: 'Text', text: /^(Lecture des plugins…|Reading plugins…)$/ }))).toBe('lecture true')
+    // Puis la liste arrive d'elle-même, sans redimensionner ni cliquer.
+    expect('pas encore ' + (await found(pane, { key: 'plugin-lent@dir' }))).toBe('pas encore false')
+    await clock.advance(CLI_SLOW_MS) // la lecture lancée après le dessin se termine
+    expect('liste ' + (await found(pane, { key: 'plugin-lent@dir' }))).toBe('liste true')
+    expect('plus de lecture ' + (await found(pane, { type: 'Text', text: /^(Lecture des plugins…|Reading plugins…)$/ }))).toBe('plus de lecture false')
+    await pane.unmount()
+  } finally {
+    CLI_SLOW_MS = 0
+    CLI_LIST = null
+  }
 })

@@ -8,7 +8,7 @@ import { BAR_STYLES, barGlyph, layoutOf, layoutPreview, LAYOUTS, PREVIEW_H, PREV
 import type { Mood, MoodEvent } from './avatar'
 import { applyLook, BACKGROUNDS, FONTS, settingsPaths, restoreLook } from './look'
 import type { Platform } from './look'
-import type { Snap } from './types'
+import type { Catalog, Snap } from './types'
 import {
   ADVISORS, advisorId, advisorName, baseName, cacheState, cells, compactLevel, contextPct, effortColor, effortLabel, effortOf,
   fmtCost, fmtTokens, limitOf, modelName, withLimits, PALETTES, paletteOf, parseGit, timeLeft, toneColor,
@@ -258,6 +258,41 @@ async function countSkills($: EngineInterface) {
   const { overrides, files } = await skillScan($, settings.enabledPlugins ?? {})
   const names = skillList(overrides, Object.keys(files))
   skillCount = { on: names.filter(n => skillIsOn(overrides, n)).length, off: names.filter(n => !skillIsOn(overrides, n)).length }
+}
+
+// Plugins et skills de la fenêtre de réglages : lus ici, hors du dessin. `claude plugin list` (plusieurs secondes sous Windows) et un fichier
+// par skill rendaient le dessin si long que la fenêtre restait vide (un dessin tenu 30 s par ses appels est abandonné) jusqu'à un redimensionnement.
+// Le dessin lit le dernier résultat (atome « catalog ») et se redessine quand il arrive. Une lecture à la fois ; une demande pendant ce temps la relance à la fin.
+const catalog = atom({ plugin: 'statusband', key: 'catalog' } as const, null as Catalog | null)
+let catalogBusy = false
+let catalogAgain = false
+async function scanCatalog($: EngineInterface, force = false): Promise<void> {
+  if (catalogBusy) {
+    catalogAgain = true
+    return
+  }
+  catalogBusy = true
+  try {
+    if (force) plugCache = null
+    const settings = JSON.parse(await $.fs.read(`${await claudeDir($)}/settings.json`).catch(() => '{}')) as { enabledPlugins?: Record<string, boolean> }
+    const { cwdNow, overrides, cli, files, authors } = await skillScan($, settings.enabledPlugins ?? {})
+    const authorOfId: Record<string, string> = {}
+    await Promise.all((cli ?? []).map(async p => { if (p.installPath) authorOfId[p.id] = await authorOf($, p.installPath) }))
+    const modes: Record<string, string> = {}
+    await Promise.all(Object.keys(files).map(async n => { modes[n] = await skillMode($, files[n] ?? '') }))
+    const names = skillList(overrides, Object.keys(files))
+    skillCount = { on: names.filter(n => skillIsOn(overrides, n)).length, off: names.filter(n => !skillIsOn(overrides, n)).length }
+    const at = await $.clock.now()
+    await update($, catalog, () => ({ at, cwd: cwdNow, overrides, cli, files, authors, authorOfId, modes }))
+  } catch {
+    // illisible : la fenêtre garde le résultat précédent (ou settings.json seul)
+  } finally {
+    catalogBusy = false
+  }
+  if (catalogAgain) {
+    catalogAgain = false
+    await scanCatalog($)
+  }
 }
 
 // Mode d'un skill lu dans l'en-tête de son SKILL.md : disable-model-invocation -> toi seul le lances ; user-invocable: false -> Claude seul.
@@ -707,6 +742,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
 `)
           $.ui.toast(msg)
           await update($, ui, x => ({ ...x }))
+          void scanCatalog($).catch(() => undefined) // plugins et skills relus pour la fenêtre de réglages
         } catch (err) {
           $.ui.toast(L('Réglage non modifié : {0}', String(err).slice(0, 90)))
         }
@@ -1203,6 +1239,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         await update($, ui, x => ({ ...x }))
       }
       const openSettings = async () => {
+        void scanCatalog($).catch(() => undefined) // la liste des plugins et des skills se lit pendant que la fenêtre s'ouvre
         try {
           await $.ui.open({ id: PANE, title: L('Réglages · statusband'), focus: true })
         } catch {
@@ -1317,13 +1354,14 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
 
         // Skills : lus sur le disque (plugins activés, perso, projet) + ceux coupés dans skillOverrides (réglages utilisateur, projet, local).
         const userEnabled = Object.fromEntries(enabledPlugins)
-        const { cwdNow, overrides, cli, files: foundFiles, authors: skillAuthors } = await skillScan($, userEnabled)
-        const authorOfId: Record<string, string> = {}
-        await Promise.all((cli ?? []).map(async p => { if (p.installPath) authorOfId[p.id] = await authorOf($, p.installPath) }))
+        // Lu hors du dessin (scanCatalog) : ici seulement le dernier résultat, sinon settings.json seul en attendant.
+        const cat = await read($, catalog).catch(() => null)
+        const cwdHere = (await $.session.cwd().catch(() => '')) as string
+        if (!cat || cat.cwd !== cwdHere) $.clock.after(0, () => scanCatalog($).catch(() => undefined))
+        const { cwd: cwdNow, overrides, cli, files: foundFiles, authors: skillAuthors, authorOfId, modes } = cat ?? ({ at: 0, cwd: cwdHere, overrides: {}, cli: null, files: {}, authors: {}, authorOfId: {}, modes: {} } as Catalog)
+        const loading = !cat
         const byAuthor = (n: string) => (n.includes(':') ? (skillAuthors[n.split(':')[0] ?? ''] ?? '') : '')
         const found = Object.keys(foundFiles)
-        const modes: Record<string, string> = {}
-        await Promise.all(found.map(async n => { modes[n] = await skillMode($, foundFiles[n] ?? '') }))
         // État de chaque plugin : Actif / Coupé / En erreur / À configurer, avec la raison donnée par Claude Code.
         const plugRows = (cli ?? plugins.map(([id, on]) => ({ id, enabled: on !== false }) as PlugInfo)).map(p => {
           const why = [...(p.errors ?? []), ...(p.notes ?? [])]
@@ -1342,7 +1380,6 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         const skillOn = (n: string) => skillIsOn(overrides, n)
         const skillNames = skillList(overrides, found)
           .sort((x, y) => Number(skillOn(y)) - Number(skillOn(x)) || x.localeCompare(y))
-        skillCount = { on: skillNames.filter(skillOn).length, off: skillNames.filter(n => !skillOn(n)).length }
         const skillState = (n: string) => ({ on: L('Actif'), off: L('Coupé'), 'name-only': L('Nom seul'), 'user-invocable-only': L('Manuel seulement') } as Record<string, string>)[overrides[okey(n)] ?? 'on'] ?? overrides[okey(n)]
         return (
           <Box flexDirection="column" paddingX={1} gap={1}>
@@ -1563,7 +1600,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
 
             {card('c-plugins', '🧩', 'Plugins', 'Active ou coupe tes plugins. Effet après /reload-plugins.', (
               <Box flexDirection="column">
-                {plugRows.length === 0 && <Text dimColor>{L('Aucun plugin trouvé dans settings.json.')}</Text>}
+                {loading && <Text dimColor>{L('Lecture des plugins…')}</Text>}
+                {plugRows.length === 0 && !loading && <Text dimColor>{L('Aucun plugin trouvé dans settings.json.')}</Text>}
                 {plugRows.length > 0 && <Text dimColor>{L('{0} actifs · {1} coupés · {2} à vérifier', plugRows.filter(r => r.state === 'on').length, plugRows.filter(r => r.state === 'off').length, plugRows.filter(r => r.state === 'err' || r.state === 'cfg').length)}</Text>}
                 {folded('plugins', plugRows, 8).map(r => (
                   <Box key={`plug-${r.id}`} flexDirection="column">
@@ -1585,7 +1623,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
             {card('c-skills', '🛠', 'Skills', 'Active ou coupe chaque skill. Effet après /reload-plugins.', (
               <Box flexDirection="column">
                 <Text dimColor>{L('{0} actifs · {1} coupés', skillNames.filter(skillOn).length, skillNames.filter(n => !skillOn(n)).length)}</Text>
-                {skillNames.length === 0 && <Text dimColor>{L('Aucun skill trouvé.')}</Text>}
+                {loading && <Text dimColor>{L('Lecture des skills…')}</Text>}
+                {skillNames.length === 0 && !loading && <Text dimColor>{L('Aucun skill trouvé.')}</Text>}
                 {folded('skills', skillNames, 10).map(n => (
                   <Box key={`skill-${n}`} flexDirection="column">
                   <Box flexDirection="row" alignItems="center">
@@ -1601,7 +1640,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                 ))}
                 {foldBtn('skills', skillNames.length, 10)}
                 <Text dimColor>{L('Les skills perso et de projet sont pris en compte seuls. Un skill de plugin se coupe avec son plugin (carte Plugins), après /reload-plugins.')}</Text>
-                <Button key="skillsrefresh" plain label={L('↻ Actualiser la liste')} onPress={async () => { await pluginList($, true); update($, ui, x => ({ ...x })) }} />
+                <Button key="skillsrefresh" plain label={L('↻ Actualiser la liste')} onPress={() => scanCatalog($, true)} />
               </Box>
             ), true)}
 

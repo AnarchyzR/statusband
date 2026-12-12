@@ -81,6 +81,8 @@ export const EN: Record<string, string> = {
   '{0} ajouté et choisi': '{0} added and selected',
   '{0} compagnons ajoutés': '{0} companions added',
   'Ce qui change :': 'What changes:',
+  'Lecture des plugins…': 'Reading plugins…',
+  'Lecture des skills…': 'Reading skills…',
   'Pas de fenêtre de choix ici : copie tes .svg dans {0}': 'No file picker here: copy your .svg files into {0}',
   'Réglages de VS Code introuvables sur cette machine ({0}). VS Code à distance (Remote-SSH, WSL, conteneur) : ils sont sur ton PC.': 'VS Code settings not found on this machine ({0}). Remote VS Code (Remote-SSH, WSL, container): they are on your PC.',
   'Dossier non changé : {0}': 'Folder not changed: {0}',
