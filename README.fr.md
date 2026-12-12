@@ -53,7 +53,7 @@ C'est mon premier projet partagé en open source, avec Claude comme codeur. J'es
 | 🧠 **Contexte** | le remplissage de la fenêtre de contexte | le compacter (⟲ Compacter) |
 | ⏳ **5 heures / 📅 7 jours** | tes limites d'usage et quand elles repartent à zéro | |
 
-En plus : des widgets au choix (heure, date, durée de session, messages, outils lancés, tokens, coût par heure, fichiers modifiés, plugins actifs), **tes propres widgets** tirés d'une commande, et des **boutons raccourcis** vers les commandes de tes plugins.
+En plus : des widgets au choix (heure, date, durée de session, messages, outils lancés, tokens, coût par heure, fichiers modifiés, plugins actifs, skills actifs), **tes propres widgets** tirés d'une commande, et des **boutons raccourcis** vers les commandes de tes plugins.
 
 ## Installation
 
@@ -64,6 +64,21 @@ claude plugin install statusband@statusband
 
 Puis tape `/reload-plugins` (ou relance Claude Code).
 
+### Mise à jour
+
+statusband te prévient quand une nouvelle version est sortie : une **puce 🔔** apparaît dans la barre, et un bandeau en haut de la fenêtre de réglages. Clique sur **⬆ 1.x.y disponible · mettre à jour** : il installe la nouvelle version, vérifie le résultat (version et aucune erreur) et recharge les plugins. Si quelque chose ne va pas, la puce dit quoi, et te laisse réessayer.
+
+Il regarde GitHub au plus toutes les 6 heures, et ne lit qu'un fichier public (rien n'est envoyé). Pour le couper : réglages, **Mises à jour : Non** ; **↻ Vérifier maintenant** vérifie tout de suite.
+
+Sans la puce, la même chose à la main :
+
+```
+claude plugin marketplace update statusband
+claude plugin update statusband@statusband
+```
+
+Puis `/reload-plugins`. Le [CHANGELOG](CHANGELOG.md) dit ce qui a changé.
+
 **Il faut :** une version de Claude Code qui affiche l'interface des plugins. Testé avec Claude Code 2.1.319 et l'extension VS Code 2.1.337, sous Windows. Le compagnon s'affiche dans le panneau VS Code ou l'application de bureau (le terminal ne sait pas le dessiner).
 
 ## Tout se personnalise
@@ -72,21 +87,33 @@ Presque tout dans la barre se règle. Clic sur **⚙** sous le compagnon, ou `/s
 
 <table>
 <tr>
-<td width="40%"><img src="docs/settings.png" alt="La fenêtre de réglages, avec l'aperçu de chaque mise en page"></td>
+<td width="40%"><img src="docs/settings.fr.png" alt="La fenêtre de réglages : ce que montre la barre d'abord, toutes les autres sections repliées"></td>
 <td>
 
 - **Mise en page :** 7 dispositions, chacune avec son aperçu.
 - **Style :** 5 styles de puce, 9 styles de jauge, 12 palettes (dont une pour les daltoniens), longueur des jauges.
 - **Compagnon :** 8 personnages ou ton propre `.svg`, 22 habits, la taille, des animations vivantes ou calmes, et une galerie de toutes les humeurs.
 - **Affichage :** montrer ou masquer chaque puce et chaque jauge.
-- **Widgets :** 11 fournis, plus toutes les commandes que tu veux.
-- **Raccourcis et plugins :** épingler une commande de plugin en bouton, activer ou couper des plugins.
+- **Widgets :** 12 fournis, plus toutes les commandes que tu veux.
+- **Raccourcis :** épingler une commande de plugin en bouton.
+- **Plugins et skills :** voir ce qui est vraiment actif, coupé ou en erreur, et qui l'a fait (voir plus bas).
 - **Panneau Claude (VS Code) :** police, taille et fond de tout le panneau, avec copie de secours et retour en un clic.
 - **Langue :** English ou Français. Par défaut, suit le réglage `language` de Claude Code.
 
 </td>
 </tr>
 </table>
+
+### Plugins et skills : ce qui est vraiment actif
+
+<p align="center">
+  <img src="docs/plugins-skills.fr.png" alt="Les cartes Plugins et Skills : chaque plugin avec son auteur et son état, chaque skill avec son auteur et son mode">
+</p>
+
+- **Les plugins** viennent de `claude plugin list --json`, la liste de Claude Code lui-même. Chacun affiche **Actif**, **Coupé**, **En erreur** ou **À configurer**, la raison donnée par Claude Code (manifeste corrompu, option pas encore renseignée...), et **qui l'a fait** (`par <auteur>`, lu dans son `plugin.json`). Un plugin exigé par ton organisation ou synchronisé depuis claude.ai n'a pas de bouton. Si ton réglage dit « coupé » mais qu'un projet ou ton organisation l'active, la carte le dit.
+- **Les skills** sont lus sur le disque : perso (`~/.claude/skills`), projet, plugins et synchronisés depuis claude.ai. Chacun affiche son auteur et son mode, lu dans l'en-tête du `SKILL.md` : **toi seul** (`disable-model-invocation`) ou **Claude seul** (`user-invocable: false`).
+- Tu peux couper ou réactiver un skill perso ou de projet. **Un skill de plugin se coupe avec son plugin** : Claude Code ignore `skillOverrides` pour les skills de plugin, donc la carte n'y met pas de bouton plutôt que d'afficher un faux état.
+- Si `claude` ne peut pas être lancé, les cartes se replient sur ton `settings.json` et en disent moins, mais n'affichent jamais un faux état.
 
 ### Styles
 
@@ -244,17 +271,18 @@ Les contributions sont bienvenues : ouvre une issue ou une pull request.
 
 ## Ce que le plugin lit, écrit et lance
 
-**Réseau** : le plugin n'en fait aucun (une commande de widget, elle, peut le faire).
+**Réseau** : une seule requête, vers `raw.githubusercontent.com` : le `plugin.json` du dépôt, pour savoir si une nouvelle version est sortie. Rien n'est envoyé. Au plus toutes les 6 heures ; à couper dans les réglages (Mises à jour : Non). Une commande de widget, elle, peut utiliser le réseau.
 
 **Lit** : `~/.claude/settings.json`, `.ponytail-active`, le fichier de widgets, le dossier des avatars, le `settings.json` de VS Code,
-et l'usage de la session fourni par Claude Code.
+et l'usage de la session fourni par Claude Code. Quand la fenêtre de réglages est ouverte : le `plugin.json` de chaque plugin (nom, auteur) et l'en-tête du `SKILL.md` de chaque skill (2 000 premiers caractères).
 
 **Écrit** :
 
 | Fichier | Quand |
 |---|---|
-| `~/.claude/settings.json` (plugins actifs, advisor au démarrage) | sur un clic ; copie `.bak-statusband` faite la première fois |
+| `~/.claude/settings.json` (plugins actifs, skills perso et de projet, advisor au démarrage) | sur un clic ; copie `.bak-statusband` faite la première fois |
 | `settings.json` de VS Code (police, taille, fond) | sur un clic ; copie `.bak-statusband` ; un fichier avec commentaires est refusé |
+| `~/.claude/statusband/usage.json` (modèle et limites 5 h / 7 j, aucun token) | au début de session et après chaque tour, pour que d'autres outils (statusline, scripts) puissent le lire |
 | fichier de widgets (exemple) | sur un clic, s'il n'existe pas |
 | dossier des avatars (copie de tes .svg ; un fichier du même nom est remplacé) | sur un clic |
 
@@ -264,6 +292,8 @@ et l'usage de la session fourni par Claude Code.
 |---|---|
 | `git status` (avec `core.fsmonitor` désactivé) | automatiquement |
 | les commandes des widgets que tu as ajoutés | automatiquement |
+| `claude plugin list --json` | quand la fenêtre de réglages est ouverte (8 s max, résultat gardé 30 s) |
+| `claude plugin marketplace update` et `claude plugin update` | sur un clic de la puce de mise à jour |
 | `git for-each-ref`, `git switch` | sur un clic dans le menu des branches |
 | `powershell` (fenêtres de choix), `code` ou le Bloc-notes | sur un clic |
 | `uname` | hors Windows, pour reconnaître macOS |
@@ -276,6 +306,8 @@ et l'usage de la session fourni par Claude Code.
 - Dans le panneau, on ne peut pas cliquer sur une image, et il n'y a pas de curseur à faire glisser.
 - Fenêtres de choix de fichiers : Windows seulement. Le plugin n'a été utilisé que sous Windows.
 - Seulement VS Code stable (`Code/User/settings.json`) ; Insiders et Cursor non gérés.
+- Un skill de plugin ne se coupe pas seul : seulement avec son plugin (limite de Claude Code).
+- L'état des plugins demande que la commande `claude` soit lançable ; sinon les cartes n'utilisent que `settings.json`.
 - Utilise l'API de mods de Claude Code, qui peut évoluer.
 
 ## Licence

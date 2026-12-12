@@ -53,7 +53,7 @@ This is my first open source project, with Claude as the coder. I hope plenty of
 | 🧠 **Context** | how full the context window is | compact it (⟲ Compact) |
 | ⏳ **5 hours / 📅 7 days** | your usage limits and when they reset | |
 
-Plus optional widgets (time, date, session length, messages, tools run, tokens, cost per hour, changed files, active plugins), **your own widgets** from a shell command, and **shortcut buttons** for any plugin command.
+Plus optional widgets (time, date, session length, messages, tools run, tokens, cost per hour, changed files, active plugins, active skills), **your own widgets** from a shell command, and **shortcut buttons** for any plugin command.
 
 ## Install
 
@@ -64,6 +64,21 @@ claude plugin install statusband@statusband
 
 Then type `/reload-plugins` (or restart Claude Code).
 
+### Update
+
+statusband tells you when a new version is out: a **🔔 chip** appears in the band, and a banner at the top of the settings window. Click **⬆ 1.x.y available · update**: it installs the new version, checks the result (version and no error) and reloads the plugins. If something goes wrong, the chip says what, and lets you retry.
+
+It checks GitHub at most every 6 hours, and only reads one public file (nothing is sent). Turn it off in the settings (**Updates: No**); **↻ Check now** checks right away.
+
+Without the chip, the same thing by hand:
+
+```
+claude plugin marketplace update statusband
+claude plugin update statusband@statusband
+```
+
+Then `/reload-plugins`. See the [CHANGELOG](CHANGELOG.md) for what changed.
+
 **Requirements:** Claude Code with plugin UI support. Tested with Claude Code 2.1.319 and the VS Code extension 2.1.337, on Windows. The companion needs the VS Code panel or the desktop app (the terminal cannot draw it).
 
 ## Customize everything
@@ -72,21 +87,33 @@ Nearly every part of the band can be changed. Click **⚙** under the companion,
 
 <table>
 <tr>
-<td width="40%"><img src="docs/settings.png" alt="The settings window, with a live preview of each layout"></td>
+<td width="40%"><img src="docs/settings.png" alt="The settings window: what the band shows comes first, every other section is folded"></td>
 <td>
 
 - **Layout:** 7 arrangements, each with a live preview.
 - **Style:** 5 chip styles, 9 gauge styles, 12 color palettes (one colorblind-friendly), gauge length.
 - **Companion:** 8 characters or your own `.svg`, 22 clothes, size, lively or calm animations, and a gallery of every mood.
 - **Display:** show or hide each chip and gauge.
-- **Widgets:** 11 built in, plus any shell command of your own.
-- **Shortcuts and plugins:** pin any plugin command as a button, turn plugins on or off.
+- **Widgets:** 12 built in, plus any shell command of your own.
+- **Shortcuts:** pin any plugin command as a button.
+- **Plugins and skills:** see what is really on, off or broken, and who made it (see below).
 - **Claude panel (VS Code):** font, font size and background of the whole panel, with a backup and one-click restore.
 - **Language:** English or Français. By default it follows Claude Code's `language` setting.
 
 </td>
 </tr>
 </table>
+
+### Plugins and skills: what is really on
+
+<p align="center">
+  <img src="docs/plugins-skills.png" alt="The Plugins and Skills cards: each plugin with its author and state, each skill with its author and mode">
+</p>
+
+- **Plugins** come from `claude plugin list --json`, Claude Code's own list. Each one shows **Active**, **Off**, **Error** or **Needs setup**, the reason Claude Code gives (a corrupt manifest, an option not set yet...), and **who made it** (`by <author>`, read from its `plugin.json`). A plugin required by your organization or synced from claude.ai has no button. If your setting says off but a project or your organization turns it on, the card says so.
+- **Skills** are read from disk: personal (`~/.claude/skills`), project, plugin and claude.ai synced ones. Each shows its author, and its mode from the `SKILL.md` header: **you only** (`disable-model-invocation`) or **Claude only** (`user-invocable: false`).
+- You can turn a personal or project skill on or off. A **plugin skill is turned off with its plugin**: Claude Code ignores `skillOverrides` for plugin skills, so the card gives no button there instead of showing a false state.
+- If `claude` cannot be run, the cards fall back to your `settings.json` and say less, but never show a wrong state.
 
 ### Styles
 
@@ -232,16 +259,17 @@ Contributions are welcome: open an issue or a pull request.
 
 ## What the plugin reads, writes and runs
 
-**Network:** none (a widget command can, of course).
+**Network:** one request, to `raw.githubusercontent.com`: the repository's `plugin.json`, to know if a new version is out. Nothing is sent. At most every 6 hours; turn it off in the settings (Updates: No). A widget command can reach the network too.
 
-**Reads:** `~/.claude/settings.json`, `.ponytail-active`, the widgets file, the avatars folder, VS Code's `settings.json`, and the session usage given by Claude Code.
+**Reads:** `~/.claude/settings.json`, `.ponytail-active`, the widgets file, the avatars folder, VS Code's `settings.json`, and the session usage given by Claude Code. When the settings window is open: each plugin's `plugin.json` (name, author) and the `SKILL.md` header of each skill (first 2,000 characters).
 
 **Writes:**
 
 | File | When |
 |---|---|
-| `~/.claude/settings.json` (active plugins, advisor at startup) | on a click; `.bak-statusband` backup made the first time |
+| `~/.claude/settings.json` (active plugins, personal and project skills, advisor at startup) | on a click; `.bak-statusband` backup made the first time |
 | VS Code `settings.json` (font, size, background) | on a click; `.bak-statusband` backup; a file with comments is refused |
+| `~/.claude/statusband/usage.json` (model and 5 h / 7 day limits, no token) | at session start and after each turn, so other tools (statusline, scripts) can read it |
 | widgets file (example) | on a click, if it does not exist |
 | avatars folder (copies of your .svg; a file with the same name is replaced) | on a click |
 
@@ -251,6 +279,8 @@ Contributions are welcome: open an issue or a pull request.
 |---|---|
 | `git status` (with `core.fsmonitor` disabled) | automatically |
 | the commands of widgets you added | automatically |
+| `claude plugin list --json` | when the settings window is open (8 s max, result kept 30 s) |
+| `claude plugin marketplace update` and `claude plugin update` | on a click of the update chip |
 | `git for-each-ref`, `git switch` | on a click in the branch menu |
 | `powershell` (file pickers), `code` or Notepad | on a click |
 | `uname` | outside Windows, to detect macOS |
@@ -263,6 +293,8 @@ Contributions are welcome: open an issue or a pull request.
 - In the panel, images are not clickable and there is no slider to drag.
 - File pickers are Windows-only. The plugin has only been used on Windows so far.
 - VS Code stable only (`Code/User/settings.json`); Insiders and Cursor are not handled.
+- A plugin skill cannot be turned off alone: only with its plugin (Claude Code limit).
+- The plugin states need the `claude` command to be runnable; otherwise the cards use `settings.json` only.
 - It uses Claude Code's plugin UI API, which may change.
 
 ## License
