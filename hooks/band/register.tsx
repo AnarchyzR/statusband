@@ -15,6 +15,10 @@ import {
 } from './logic'
 import type { Palette } from './logic'
 import { langOf, tr } from './i18n'
+import { actEnd, actOf, actStart, crewColor, crewRows, crewSvg, fmtAge, isActive, shortPath, syncCrew } from './crew'
+import type { AgentLike, Crew, CrewRow } from './crew'
+import { mediaArgv, mediaSvg, parseTrack } from './media'
+import type { MediaCommand, Track } from './media'
 
 const PANE = 'statusband-settings'
 const EMPTY: Snap = { tried: false, usage: null, model: '', folder: '', branch: '', dirty: 0, ahead: 0, behind: 0 }
@@ -35,6 +39,8 @@ const outputs = atom({ plugin: 'statusband', key: 'outputs' } as const, {} as Re
 const mood = atom({ plugin: 'statusband', key: 'mood' } as const, { state: 'hello' as Mood, errors: 0 })
 // Ce qu'il fait au travail, d'après le dernier outil : clavier, globe, loupe ou terminal ('' = l'étoile).
 const task = atom({ plugin: 'statusband', key: 'task' } as const, '')
+// Les sous-agents de la session (voir crew.ts).
+const crew = atom({ plugin: 'statusband', key: 'crew' } as const, {} as Crew)
 const setTask = ($: EngineInterface, v: string) => update($, task, () => v).catch(() => undefined)
 const load = async ($: EngineInterface): Promise<Snap> => ({ ...EMPTY, ...(await read($, snap)) })
 
@@ -496,6 +502,69 @@ async function refresh($: EngineInterface) {
   await runCustomWidgets($).catch(() => undefined)
 }
 
+// La musique en cours (voir media.ts) : un guetteur ouvert au premier dessin de la barre, fermé si l'on masque la musique ou avec la session.
+const media = atom({ plugin: 'statusband', key: 'media' } as const, null as Track | null)
+type Child = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
+let mediaChild: Child | null = null
+let mediaRun = 0 // un guetteur fermé qui finit après l'ouverture du suivant ne doit rien effacer
+let mediaState: 'off' | 'on' | 'dead' = 'off' // dead : impossible ici (autre système, PowerShell bloqué), on n'insiste pas
+async function startMedia($: EngineInterface): Promise<void> {
+  if (mediaState !== 'off') return
+  mediaState = 'on'
+  const run = ++mediaRun
+  try {
+    if ((await platformOf($)) === 'windows') {
+      const { token } = await $.process.open({ argv: mediaArgv() })
+      mediaChild = token
+      let rest = ''
+      for (;;) {
+        const piece = await $.process.read({ token })
+        if ('exit' in piece) break
+        if (piece.stream !== 'stdout' || !('text' in piece)) continue
+        const lines = (rest + piece.text).split(/\r?\n/)
+        rest = lines.pop() ?? ''
+        const track = lines.map(parseTrack).filter(t => t !== undefined).at(-1)
+        if (track !== undefined) await update($, media, () => track)
+      }
+    }
+  } catch {
+    // guetteur fermé par stopMedia, ou lancement refusé : pas de musique affichée
+  }
+  if (run !== mediaRun) return
+  mediaState = 'dead'
+  mediaChild = null
+  await update($, media, () => null).catch(() => undefined)
+}
+async function stopMedia($: EngineInterface): Promise<void> {
+  const token = mediaChild
+  if (token === null) return
+  mediaRun++
+  mediaState = 'off'
+  mediaChild = null
+  await $.process.close({ token }).catch(() => undefined)
+  await update($, media, () => null).catch(() => undefined)
+}
+
+// L'équipe : la liste des agents est relue toutes les 2 s tant qu'un agent est visible, et plus du tout ensuite.
+let crewTimer: { cancel: () => void } | null = null
+async function pollCrew($: EngineInterface): Promise<void> {
+  let list: AgentLike[] = []
+  try {
+    list = (await $.agent.list()) as AgentLike[]
+  } catch {
+    // Claude Code trop ancien pour `$.agent.list` : pas d'équipe affichée
+  }
+  const now = await $.clock.now()
+  const next = await update($, crew, c => syncCrew(c ?? {}, list, now)).then(() => read($, crew)).catch(() => ({}) as Crew)
+  const visible = crewRows(next, now).length > 0
+  if (visible && !crewTimer) crewTimer = $.clock.every(2000, () => pollCrew($).catch(() => undefined))
+  if (!visible && crewTimer) {
+    crewTimer.cancel()
+    crewTimer = null
+  }
+}
+const watchCrew = ($: EngineInterface) => { if (!crewTimer) void pollCrew($).catch(() => undefined) }
+
 // L'humeur du compagnon ne doit jamais faire échouer l'outil qu'elle observe.
 const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMood(m, ev)).catch(() => undefined)
 
@@ -527,7 +596,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       // shortcut: les textes venus de l'utilisateur (branches, widgets) passent aussi par L ; seul un nom identique à un texte français serait traduit.
       const L = tr(lang)
       const wanted = layoutOf(state.layout || (await $.store.get('layout')) || options.layout)
-      const layout = wanted !== '' && wanted !== 'ligne' ? wanted : e.surface === 'terminal' ? 'fiche' : 'puces'
+      const layout = wanted !== '' && wanted !== 'ligne' ? wanted : e.surface === 'terminal' ? 'fiche' : 'compacte'
       const glyph = barGlyph(await pref('barstyle', 'carres'))
       const chipStyle = await pref('chipstyle', 'cadre')
       const motion = await pref('motion', 'normal')
@@ -536,7 +605,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const scale = String(state.scale || (await $.store.get('scale')) || 'm')
       // Réglage fin (boutons − / +) s'il existe, sinon le préréglage choisi.
       const avatarPx = Number(await pref('avatarpx', '')) || (({ s: 64, m: 96, l: 128, xl: 160 } as Record<string, number>)[await pref('avatarsize', 'm')] ?? 96)
-      const barCells = Number(await pref('barcells', '')) || (scale === 's' ? 6 : scale === 'l' ? 18 : 10)
+      const barCells = Number(await pref('barcells', '')) || (scale === 's' ? 6 : scale === 'l' ? 18 : layout === 'compacte' ? 6 : 10)
       // Éléments masqués par l'utilisateur (liste « model,cost,… ») ; '?' = pas encore lu dans le store.
       const hidden = new Set(String(state.hidden !== '?' && state.hidden !== undefined ? state.hidden : ((await $.store.get('hidden')) ?? '')).split(',').filter(Boolean))
       // Barre réduite sur une ligne : choix mémorisé entre les sessions.
@@ -567,6 +636,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
 
       // Un titre de section.
       const heading = (t: string) => <Text key={`h-${t}`} bold color="suggestion">{L(t)}</Text>
+      // Cases vides : à demi transparentes hors du terminal, pour rester discrètes sur un thème clair comme sombre.
+      const hollow = e.surface === 'terminal' ? pal.empty : `${pal.empty}88`
       // Une barre : icône, nom, cases colorées, %, 💀 si critique, détail.
       const bar = (key: string, icon: string, label: string, p: number, extra: string, skull = false) => (
         <Box key={key} flexDirection="row">
@@ -574,7 +645,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           <Box width={9}><Text dimColor>{L(label)}</Text></Box>
           <Text>
             <Text color={toneColor(p, pal)}>{cells(p, barCells, glyph)[0]}</Text>
-            <Text color={pal.empty}>{cells(p, barCells, glyph)[1]}</Text>
+            <Text color={hollow}>{cells(p, barCells, glyph)[1]}</Text>
           </Text>
           <Text color={toneColor(p, pal)}> {String(Math.round(p)).padStart(3)}%</Text>
           {skull && <Text> 💀</Text>}
@@ -667,7 +738,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         await update($, ui, x => ({ ...x, hidden: v }))
       }
       const resetLook = async () => {
-        for (const k of ['hidden', 'scale', 'layout', 'avatar', 'palette', 'barstyle', 'chipstyle', 'motion', 'widgets', 'collapsed', 'avatarpx', 'barcells', 'avatarsize', 'wear']) await $.store.set(k, '')
+        for (const k of ['hidden', 'scale', 'layout', 'avatar', 'palette', 'barstyle', 'chipstyle', 'motion', 'widgets', 'collapsed', 'avatarpx', 'barcells', 'avatarsize', 'wear', 'crewfold']) await $.store.set(k, '')
         await update($, ui, x => ({ ...x, hidden: '', scale: '', layout: '', avatar: '', palette: '', collapsed: '', prefs: {} }))
         $.ui.toast(L('Affichage remis par défaut'))
       }
@@ -930,6 +1001,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       )
       // Pastille : fond teinté de la couleur de la puce (#rrggbb + 33 d'opacité), sans bordure.
       const tint = (c?: string) => (c && /^#[0-9a-f]{6}$/i.test(c) ? `${c}33` : '#2a2e36')
+      // Sans couleur propre, le bord et le texte prennent ceux du thème de VS Code (clair ou sombre) ; le terminal garde son gris.
+      const edge = e.surface === 'terminal' ? '#363a42' : undefined
       const chipOf = (style: string) => (it: Item) =>
         style === 'pastille' ? (
           <Box key={it.key} backgroundColor={tint(it.border)} paddingX={1} flexDirection="row" alignItems="center" gap={typeof it.icon === 'string' ? 0 : 1}>
@@ -937,7 +1010,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
             {it.chip ?? it.value}
           </Box>
         ) : style === 'carre' ? (
-          <Box key={it.key} borderStyle="single" borderColor={it.border ?? '#363a42'} paddingX={1} flexDirection="row" alignItems="center" gap={typeof it.icon === 'string' ? 0 : 1}>
+          <Box key={it.key} borderStyle="single" borderColor={it.border ?? edge} paddingX={1} flexDirection="row" alignItems="center" gap={typeof it.icon === 'string' ? 0 : 1}>
             {typeof it.icon === 'string' ? (it.icon === '' ? null : <Text>{it.icon} </Text>) : it.icon}
             {it.chip ?? it.value}
           </Box>
@@ -947,7 +1020,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
             {it.chip ?? it.value}
           </Box>
         ) : (
-          <Box key={it.key} borderStyle="round" borderColor={it.border ?? '#363a42'} paddingX={1} flexDirection="row" alignItems="center" gap={typeof it.icon === 'string' ? 0 : 1}>
+          <Box key={it.key} borderStyle="round" borderColor={it.border ?? edge} paddingX={1} flexDirection="row" alignItems="center" gap={typeof it.icon === 'string' ? 0 : 1}>
             {typeof it.icon === 'string' ? (it.icon === '' ? null : <Text>{it.icon} </Text>) : it.icon}
             {it.chip ?? it.value}
           </Box>
@@ -1088,6 +1161,104 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       }
       const moodText = L(face === 'work' && flags.task !== '' ? TASK_LABEL[flags.task] : MOOD_LABEL[face])
       const showAvatar = e.surface !== 'terminal' && options.showAvatar !== false && !hidden.has('avatar')
+      // L'équipe : une ligne par sous-agent (qui, ce qu'il fait, sur quoi, depuis quand). Un clic sur son nom ouvre sa fiche.
+      const team = hidden.has('agents') ? [] : crewRows(await read($, crew).catch(() => ({}) as Crew), now)
+      const teamOn = team.filter(isActive).length
+      const teamText = teamOn > 0 ? (teamOn > 1 ? L('{0} agents au travail', teamOn) : L('{0} agent au travail', teamOn)) : L('Agents : terminé')
+      const sprite = (r: CrewRow, w: number) => {
+        const svg = crewSvg(r.state, crewColor(r.info.type), r.acts[0]?.tool)
+        return e.surface === 'terminal'
+          ? <Text key={`crew-pic-${r.id}`} color={crewColor(r.info.type)}>{r.state === 'done' ? '✓' : r.state === 'fail' ? '✗' : '●'}</Text>
+          : <Svg key={`crew-pic-${r.id}`} source={motion === 'calme' ? calm(svg) : svg} alt={r.info.type} width={w} height={Math.round((w * 14) / 22)} />
+      }
+      const doingText = (r: CrewRow) => {
+        const act = r.acts[0]
+        if (r.state === 'done') return L('Fini')
+        if (r.state === 'fail') return L('Arrêté')
+        if (r.state === 'wait') return L('Attend la suite')
+        return r.state === 'work' && act ? L(act.label, shortPath(act.what, r.info.cwd)) : L('Réfléchit…')
+      }
+      // La musique : titre, artiste, lecteur, et les boutons que ce lecteur accepte (une radio en direct n'a pas de « suivant »).
+      const wantsMusic = !hidden.has('music')
+      if (!pane && (wantsMusic ? mediaState === 'off' : mediaChild !== null)) $.clock.after(0, () => (wantsMusic ? startMedia($) : stopMedia($)).catch(() => undefined))
+      const track = wantsMusic ? await read($, media).catch(() => null) : null
+      const control = async (command: MediaCommand) => {
+        try {
+          if (mediaChild === null) throw new Error(L('lecteur introuvable'))
+          await $.process.send({ token: mediaChild, text: `${command}\n` })
+          if (command.startsWith('vol ')) await update($, media, t => t && { ...t, volume: Number(command.slice(4)) }) // sans attendre la réponse de Windows
+          if (command === 'next' && track?.jump) $.ui.toast(L('La suite arrive dans quelques secondes (lecture automatique)'))
+        } catch (err) {
+          $.ui.toast(L('{0} impossible : {1}', L('Musique'), String(err).slice(0, 80)))
+        }
+      }
+      // Le volume du lecteur : − et + de 10 en 10, le haut-parleur coupe ou remet le son.
+      const volume = track?.volume ?? null
+      const volumeBox = volume !== null && (
+        <Box key="volume" flexDirection="row" flexWrap="nowrap" alignItems="center" flexShrink={0}>
+          <Button key="music-mute" plain label={volume === 0 ? '🔇' : '🔊'} onPress={() => control('mute')} />
+          <Button key="music-quieter" plain label="−" onPress={() => control(`vol ${Math.max(0, Math.ceil(volume / 10) * 10 - 10)}`)} />
+          <Text dimColor>{volume}%</Text>
+          <Button key="music-louder" plain label="+" onPress={() => control(`vol ${Math.min(100, Math.floor(volume / 10) * 10 + 10)}`)} />
+        </Box>
+      )
+      const musicBox = (short: boolean) => track && (
+        <Box key="music" flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} {...(short ? { flexShrink: 1 } : {})}>
+          {e.surface === 'terminal' ? <Text color={pal.ok}>♪</Text> : <Svg source={motion === 'calme' ? still(mediaSvg(track.playing, pal.ok)) : mediaSvg(track.playing, pal.ok)} alt={L('Musique')} width={21} height={16} />}
+          <Box flexDirection="row" flexWrap="nowrap" flexShrink={0}>
+            {track.prev && !short && <Button key="music-prev" plain label={'⏮\ufe0e'} onPress={() => control('prev')} />}
+            <Button key="music-toggle" plain label={track.playing ? '⏸\ufe0e' : '▶\ufe0e'} onPress={() => control('toggle')} />
+            {track.next && <Button key="music-next" plain label={'⏭\ufe0e'} onPress={() => control('next')} />}
+          </Box>
+          <Box flexDirection="column" flexGrow={1} flexShrink={1}><Text wrap="truncate">{track.title}{!short && <Text dimColor wrap="truncate">{track.artist !== '' ? ` · ${track.artist}` : ''} · {track.app}</Text>}</Text></Box>
+          {!short && volumeBox}
+        </Box>
+      )
+      const teamOpen = state.prefs?.['crew-open'] ?? ''
+      const setMemo = (k: string, v: string) => update($, ui, x => ({ ...x, prefs: { ...(x.prefs ?? {}), [k]: v } })) // le temps de la session seulement
+      const viewAgent = async (id: string) => {
+        const shown = await $.ui.view({ agentId: id }).catch(err => ({ deny: String(err) }))
+        if (shown?.deny !== undefined) $.ui.toast(L("Conversation non ouverte ici : elle est dans la liste des tâches de Claude Code ({0})", shown.deny.slice(0, 60)))
+      }
+      const crewCard = (r: CrewRow) => {
+        const { info } = r
+        const size = info.contextWindowSize
+        const facts = [
+          modelName(info.model), `${fmtTokens(info.tokenCount)} tokens${size ? ` (${Math.round((info.tokenCount / size) * 100)}%)` : ''}`,
+          r.tools > 1 ? L('{0} outils', r.tools) : L('{0} outil', r.tools), r.errors > 0 ? `${r.errors} ✗` : '', fmtCost(info.cost?.usd),
+        ].filter(t => t !== '')
+        return (
+          <Box key={`crew-card-${r.id}`} flexDirection="column" paddingLeft={5}>
+            <Text wrap="truncate">{info.description}</Text>
+            <Text dimColor wrap="truncate">📁 {info.cwd}</Text>
+            <Text dimColor wrap="truncate">{facts.join(' · ')}</Text>
+            {r.acts.slice(r.state === 'work' ? 1 : 0, 4).map((a, i) => <Text key={`crew-act-${i}`} dimColor wrap="truncate">↳ {L(a.label, shortPath(a.what, info.cwd))}</Text>)}
+            <Button key={`crew-view-${r.id}`} plain dimColor label={L('Voir sa conversation')} onPress={() => viewAgent(r.id)} />
+          </Box>
+        )
+      }
+      const crewLine = (r: CrewRow) => (
+        <Box key={`crew-${r.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
+          {sprite(r, 33)}
+          <Box flexShrink={0}><Button key={`crew-btn-${r.id}`} plain label={r.info.type} onPress={() => setMemo('crew-open', teamOpen === r.id ? '' : r.id)} /></Box>
+          <Box flexGrow={1} flexShrink={1} flexDirection="column"><Text wrap="truncate">{doingText(r)}<Text dimColor wrap="truncate"> · {r.info.description}</Text></Text></Box>
+          <Box flexShrink={0}><Text dimColor>{fmtAge((r.endedAt || now) - r.info.startTime)} · {fmtTokens(r.info.tokenCount)}</Text></Box>
+        </Box>
+      )
+      const CREW_MAX = team.length === 4 ? 4 : 3 // pas de bouton « Afficher les autres » pour un seul agent de plus
+      const crewAll = state.prefs?.['crew-all'] === '1'
+      // Repliée, l'équipe tient sur une ligne : les personnages et leur nombre.
+      const crewFolded = (await pref('crewfold', '')) === '1'
+      const crewHead = <Button key="crewfold" plain dimColor label={`${crewFolded ? '▸' : '▾'} ${teamText}`} onPress={() => setPref('crewfold', crewFolded ? '' : '1')} />
+      const crewBox = team.length === 0 ? null : (
+        <Box key="crew" flexDirection="column">
+          <Box flexDirection="row" gap={1} alignItems="center">{crewHead}{crewFolded && team.slice(0, 8).map(r => sprite(r, 33))}</Box>
+          {!crewFolded && team.slice(0, crewAll ? 12 : CREW_MAX).flatMap(r => (r.id === teamOpen ? [crewLine(r), crewCard(r)] : [crewLine(r)]))}
+          {!crewFolded && team.length > CREW_MAX && (
+            <Button key="crewall" plain dimColor label={crewAll ? L('▴ Réduire la liste') : L('▾ Afficher les {0} autres', team.length - CREW_MAX)} onPress={() => setMemo('crew-all', crewAll ? '' : '1')} />
+          )}
+        </Box>
+      )
       if (collapsed && !pane) {
         const pct = (p: number | null | undefined, icon: string) =>
           p === null || p === undefined ? null : <Text key={icon} color={toneColor(p, pal)}>{icon} {Math.round(p)}%</Text>
@@ -1098,10 +1269,12 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         ].filter(Boolean)
         return stack(
           <Box flexDirection="row" gap={2} alignItems="center">
-            {showAvatar && <Svg source={art(face, flags)} alt={`${charLabel} : ${L(MOOD_ALT[face])}`} width={32} height={32} />}
             {mini}
+            {musicBox(true)}
+            {team.length > 0 && <Box key="crew" flexDirection="row" gap={1} alignItems="center">{team.slice(0, 5).map(r => sprite(r, 28))}<Text dimColor>{teamText}</Text></Box>}
             <Box flexGrow={1} />
             <Button key="expand" plain onPress={() => setCollapsed(false)}><Text dimColor>{L('+ Déplier')}</Text></Button>
+            {showAvatar && <Svg source={art(face, flags)} alt={`${charLabel} : ${L(MOOD_ALT[face])}`} width={32} height={32} />}
           </Box>
         )
       }
@@ -1122,8 +1295,48 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         </Box>
       )
       const barCol = <Box flexDirection="column">{lim.slice(1)}</Box>
+      // Mise en page compacte : jauges côte à côte (nom, cases, %, détail), sans emoji.
+      const slim = (key: string, label: string, p: number, extra: string) => (
+        <Box key={key} flexDirection="row" flexWrap="nowrap" gap={1}>
+          <Text dimColor>{L(label)}</Text>
+          <Text><Text color={toneColor(p, pal)}>{cells(p, barCells, glyph)[0]}</Text><Text color={hollow}>{cells(p, barCells, glyph)[1]}</Text></Text>
+          <Text color={toneColor(p, pal)}>{Math.round(p)}%</Text>
+          {p >= 80 && key !== 'ctxbar' && <Text>💀</Text>}
+          {extra !== '' && <Text dimColor>{extra}</Text>}
+        </Box>
+      )
+      const span = (iso?: string) => reset(iso).replace(/^reset /, '')
+      const slimBars = [
+        ctx !== null && !hidden.has('ctxbar') && slim('ctxbar', 'Contexte', ctx, c?.tokens !== undefined ? fmtTokens(c.tokens) : ''),
+        five && !hidden.has('5h') && slim('5h', '5 h', five.percentUsed, span(five.resetsAt)),
+        week && !hidden.has('7j') && slim('7j', '7 j', week.percentUsed, span(week.resetsAt)),
+      ].filter(Boolean)
+      // « Compacter » suit les puces : seul au bout des jauges, il prendrait une ligne de plus.
+      const slimCompact = ctx !== null && !hidden.has('compactrow') && (
+        <Box key="compactrow" flexDirection="row" flexWrap="nowrap" gap={1}>
+          <Button key="compact" plain dimColor label={L('⟲ Compacter')} onPress={compact} />
+          {warn !== 'ok' && <Text color={warn === 'now' ? 'error' : 'warning'}>{L('⚠ Auto-compactage proche (≈367k)')}</Text>}
+        </Box>
+      )
+      // Panneau étroit : le filet │ des puces « séparées » tomberait en bout de ligne, un simple espace les sépare.
+      const narrow = (Number(e.props?.bodyColumns) || 0) < 90
+      const sidePx = Math.round(avatarPx * 0.75)
+      const music = musicBox(false)
       const rows = [
-        layout === 'fiche' ? (
+        layout === 'compacte' ? (
+          <Box key="main" flexDirection="row" flexWrap="nowrap" gap={1} alignItems="center">
+            <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+              <Box flexDirection="row" flexWrap="wrap" columnGap={1} alignItems="center">{chipLine(chipStyle === 'separe' && narrow ? 'discret' : chipStyle, items.map(it => ({ ...it, chip: it.value })))}{slimCompact}</Box>
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">{slimBars}</Box>
+              {!narrow && music}
+            </Box>
+            {showAvatar && <Box flexShrink={0}><Svg source={art(face, flags)} alt={`${charLabel} : ${L(MOOD_ALT[face])}`} width={sidePx} height={sidePx} /></Box>}
+            <Box flexDirection="column" flexShrink={0} alignItems="center">
+              <Button key="lookmenu" plain dimColor label="⚙" onPress={() => (menu === 'look' ? toggle('look') : openSettings())} />
+              {collapseBtn}
+            </Box>
+          </Box>
+        ) : layout === 'fiche' ? (
           <Box key="main" flexDirection="row" gap={4}>
             <Box flexDirection="column">{sess}</Box>
             <Box flexDirection="column">{lim}</Box>
@@ -1165,6 +1378,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           </Box>
         ),
       ]
+      if (music && (narrow || layout !== 'compacte')) rows.push(music)
+      if (crewBox) rows.push(crewBox)
 
       // Sous-menus : un filet, puis une ligne par réglage « TITRE  [choix] [choix] ».
       const choices = (name: string, title: string, items: [string, string][], current: string, pick: (id: string) => unknown) => (
@@ -1262,7 +1477,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const settingsRows = () => [
           help('lookhead1', 'AFFICHAGE · ● affiché, ○ masqué (clic pour basculer)'),
           shows('showchips', 'PUCES', [['model', 'Modèle'], ['advisor', 'Advisor'], ['ponytail', 'Ponytail'], ['project', 'Projet'], ['cost', 'Coût'], ['cache', 'Cache']]),
-          shows('showbars', 'JAUGES', [['ctxbar', 'Contexte'], ['5h', '5 heures'], ['7j', '7 jours'], ['compactrow', 'Compacter'], ['avatar', 'Avatar']]),
+          shows('showbars', 'JAUGES', [['ctxbar', 'Contexte'], ['5h', '5 heures'], ['7j', '7 jours'], ['compactrow', 'Compacter'], ['avatar', 'Avatar'], ['agents', 'Agents'], ['music', 'Musique']]),
           help('lookhead2', 'HUD'),
           choices('scale', 'TAILLE DU HUD', [['s', 'Petite'], ['m', 'Normale'], ['l', 'Grande']], scale, setScale),
           choices('layout', 'MISE EN PAGE', LAYOUTS.map(([id, label]) => [id, label]), collapsed ? 'ligne' : layout, chooseLayout),
@@ -1281,7 +1496,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         const card = (key: string, icon: string, title: string, note: string, body: any, fold = false) => {
           const open = !fold || state.prefs?.[`card-${key}`] === '1'
           return (
-            <Box key={key} flexDirection="column" borderStyle="round" borderColor="#363a42" paddingX={1}>
+            <Box key={key} flexDirection="column" borderStyle="round" borderColor={edge} paddingX={1}>
               {fold ? (
                 <Button key={`fold-${key}`} plain label={`${open ? '▾' : '▸'} ${icon} ${L(title)}`}
                   onPress={() => update($, ui, x => ({ ...x, prefs: { ...(x.prefs ?? {}), [`card-${key}`]: open ? '' : '1' } }))} />
@@ -1335,7 +1550,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           <Box key={`row-${id}`} flexDirection="row" alignItems="center">
             <Box width={2}><Text color={hidden.has(id) ? '#6b7280' : '#6fdc8c'}>{hidden.has(id) ? '○' : '●'}</Text></Box>
             <Box width={3}><Text dimColor={hidden.has(id)}>{icon}</Text></Box>
-            <Box width={12}><Text color={hidden.has(id) ? '#6b7280' : '#e5e7eb'} strikethrough={hidden.has(id)}>{L(label)}</Text></Box>
+            <Box width={12}><Text color={hidden.has(id) ? '#6b7280' : undefined} strikethrough={hidden.has(id)}>{L(label)}</Text></Box>
             <Button key={`show-${id}`} plain {...(hidden.has(id) ? { dimColor: true } : {})} label={hidden.has(id) ? L('Masqué') : L('Visible')} onPress={() => toggleShown(id)} />
           </Box>
         )
@@ -1343,7 +1558,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
           <Box key={`wrow-${id}`} flexDirection="row" alignItems="center">
             <Box width={2}><Text color={widgets.has(id) ? '#6fdc8c' : '#6b7280'}>{widgets.has(id) ? '●' : '○'}</Text></Box>
             <Box width={3}><Text dimColor={!widgets.has(id)}>{icon}</Text></Box>
-            <Box width={12}><Text color={widgets.has(id) ? '#e5e7eb' : '#6b7280'}>{L(label)}</Text></Box>
+            <Box width={12}><Text color={widgets.has(id) ? undefined : '#6b7280'}>{L(label)}</Text></Box>
             <Box width={11}><Button key={`widget-${id}`} plain {...(widgets.has(id) ? {} : { dimColor: true })} label={widgets.has(id) ? L('Retirer') : L('Ajouter')} onPress={() => toggleWidget(id)} /></Box>
             <Text dimColor>{L(hint)}</Text>
           </Box>
@@ -1442,6 +1657,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                   {toggleRow('7j', '📅', '7 jours')}
                   {toggleRow('compactrow', '⟲', 'Compacter')}
                   {toggleRow('avatar', '🙂', 'Compagnon')}
+                  {toggleRow('agents', '👾', 'Agents')}
+                  {toggleRow('music', '🎵', 'Musique')}
                 </Box>
               </Box>
             ))}
@@ -1601,7 +1818,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                   return (
                     <Box key={`cmd-${c.name}`} flexDirection="row" alignItems="center">
                       <Box width={2}><Text color={on ? '#6fdc8c' : '#6b7280'}>{on ? '●' : '○'}</Text></Box>
-                      <Box width={26}><Text color={on ? '#e5e7eb' : '#9ca3af'}>/{c.name}</Text></Box>
+                      <Box width={26}><Text color={on ? undefined : '#9ca3af'}>/{c.name}</Text></Box>
                       <Box width={11}><Button key={`pin-${c.name}`} plain {...(on ? {} : { dimColor: true })} label={on ? L('Retirer') : L('Épingler')} onPress={() => togglePin(c.name)} /></Box>
                       <Text dimColor>{(c.description ?? '').slice(0, 48)}</Text>
                     </Box>
@@ -1620,7 +1837,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                   <Box key={`plug-${r.id}`} flexDirection="column">
                     <Box flexDirection="row" alignItems="center">
                       <Box width={2}><Text color={r.state === 'off' ? '#6b7280' : r.state === 'on' ? '#6fdc8c' : '#f5b942'}>{r.state === 'off' ? '○' : '●'}</Text></Box>
-                      <Box width={24}><Text color={r.state === 'off' ? '#6b7280' : '#e5e7eb'}>{r.id.split('@')[0]}</Text></Box>
+                      <Box width={24}><Text color={r.state === 'off' ? '#6b7280' : undefined}>{r.id.split('@')[0]}</Text></Box>
                       <Box width={22}><Text dimColor wrap="truncate">{r.author !== '' ? L('par {0}', r.author) : (r.id.split('@')[1] ?? '').replace('anthropic-plugin-directory', 'anthropic')}</Text></Box>
                       {r.toggle
                         ? <Button key={`plugin-${r.id}`} plain {...(r.state === 'off' ? { dimColor: true } : {})} label={plugLabel(r.state)} onPress={() => togglePlugin(r.id)} />
@@ -1642,7 +1859,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
                   <Box key={`skill-${n}`} flexDirection="column">
                   <Box flexDirection="row" alignItems="center">
                     <Box width={2}><Text color={skillOn(n) ? '#6fdc8c' : '#6b7280'}>{skillOn(n) ? '●' : '○'}</Text></Box>
-                    <Box width={34}><Text color={skillOn(n) ? '#e5e7eb' : '#6b7280'}>{n}</Text></Box>
+                    <Box width={34}><Text color={skillOn(n) ? undefined : '#6b7280'}>{n}</Text></Box>
                     {isPluginSkill(n)
                       ? <Text dimColor wrap="truncate">{byAuthor(n) !== '' ? L('par {0}', byAuthor(n)) : L('via le plugin')}</Text>
                       : <Button key={`skillbtn-${n}`} plain {...(skillOn(n) ? {} : { dimColor: true })} label={skillState(n)} onPress={() => toggleSkill(n)} />}
@@ -1676,6 +1893,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
 export const register: Register = (on, options: Options) => {
   on('session.start', async ($, e, next) => {
     await refresh($)
+    watchCrew($) // après /reload-plugins, des agents peuvent déjà travailler
     const started = await $.clock.now()
     await update($, t0, () => started).catch(() => undefined)
     const L = tr(await langNow($))
@@ -1697,14 +1915,32 @@ export const register: Register = (on, options: Options) => {
   }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
-    if (e.agentId === undefined) await setTask($, typeof e.tool === 'string' ? e.tool : '')
+    const agent = e.agentId
+    if (agent === undefined) await setTask($, typeof e.tool === 'string' ? e.tool : '')
+    else {
+      await update($, crew, c => actStart(c ?? {}, agent, actOf(e as Record<string, unknown>))).catch(() => undefined)
+      watchCrew($)
+    }
     await feel($, 'tool.start')
-    const ran = await next(e)
+    let ran: Awaited<ReturnType<typeof next>> | undefined
+    try {
+      ran = await next(e)
+    } finally {
+      // Même si l'outil est interrompu : sinon l'agent resterait « au travail ».
+      if (agent !== undefined) await update($, crew, c => actEnd(c ?? {}, agent, ran === undefined || ran.deny !== undefined || ran.isError === true)).catch(() => undefined)
+    }
     const failed = ran?.deny !== undefined || ran?.isError === true
     await feel($, failed ? 'tool.error' : 'tool.ok')
     // streak = erreurs d'outil d'affilée (un refus de permission n'en est pas une) : sert au voyant « ça coince ».
     await count($, x => ({ ...x, tools: x.tools + 1, errors: x.errors + (failed ? 1 : 0), streak: ran?.isError === true ? x.streak + 1 : failed ? x.streak : 0 }))
     return ran
+  }).catch(($, e, next) => next(e))
+
+  // Un agent démarre ou reprend : il apparaît dans la barre sans attendre son premier outil.
+  on('agent.spawn', async ($, e, next) => {
+    const started = await next(e)
+    watchCrew($)
+    return started
   }).catch(($, e, next) => next(e))
 
   // Toute commande /effort ou /advisor, tapée ou lancée par un bouton, passe ici.

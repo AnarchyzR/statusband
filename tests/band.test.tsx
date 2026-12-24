@@ -147,13 +147,14 @@ test('le tableau de bord affiche tout, sur VS Code et dans le terminal', async (
     expect(await found(ui, { type: 'Text', text: /statusband :/ })).toBe(false)
     for (const [label, text] of [
       ['modèle', /Opus 5\.5/], ['effort', /XHigh/], ['dossier', /demo/], ['branche', /main/], ['modifs', /● 2/], ['avance', /↑1/], ['retard', /↓3/], ['bourse', /\$1\.00/],
-      ['ctx', /^\s*12%$/], ['tokens', /24k \/ 200k/], ['5h', /^\s*9%$/], ['5h reste', /4h21/],
+      ['ctx', /^\s*12%$/], ['tokens', /^24k( \/ 200k)?$|24k \/ 200k/], ['5h', /^\s*9%$/], ['5h reste', /4h21/],
       ['7j', /^\s*86%$/], ['7j reste', /2h51/], ['crâne', /💀/],
       ['advisor', /Sonnet 5\.5/], ['ponytail', /^Full ▾$/], ['coût', /\$1\.00/],
-      ['cache clair', /Actif · 58min/], ['compacter', /Compacter/],
+      ['cache clair', /Actif · 58min/],
     ] as const) {
       expect(`${surface} ${label}: ${await found(ui, { type: 'Text', text })}`).toBe(`${surface} ${label}: true`)
     }
+    expect(`${surface} compacter: ${JSON.stringify(await ui.find({ key: 'compact' })).includes('Compacter')}`).toBe(`${surface} compacter: true`)
     // L'avatar n'existe qu'hors terminal ; au repos quand rien ne tourne.
     expect(`${surface} avatar: ${await found(ui, { type: 'Svg' })}`).toBe(`${surface} avatar: ${surface !== 'terminal'}`)
     if (surface !== 'terminal') expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('il dit bonjour')
@@ -240,7 +241,7 @@ test('projet : la branche réagit — liste, changement, refus pendant le travai
   await busy.unmount()
 })
 
-test('mise en page : puces par défaut, fiche au choix, mêmes boutons', async ($: any, on: any) => {
+test('mise en page : compacte par défaut, fiche au choix, mêmes boutons', async ($: any, on: any) => {
   await setup($, on)
   const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
   for (const key of ['modelmenu', 'advisormenu', 'ponytailmenu', 'projectmenu', 'costmenu', 'cachemenu']) {
@@ -265,7 +266,7 @@ test('mise en page : puces par défaut, fiche au choix, mêmes boutons', async (
   expect(await found(ui, { key: 'modelmenu' })).toBe(true)
   await ui.press({ key: 'reset-all' })
   expect(await found(ui, { key: 'costmenu' })).toBe(true)
-  expect(await found(ui, { type: 'Text', text: /^7 jours$/ })).toBe(true)
+  expect(await found(ui, { type: 'Text', text: /^7 j$/ })).toBe(true) // retour à la mise en page compacte : jauges côte à côte
   expect(await found(ui, { type: 'Text', text: /^SESSION$/ })).toBe(false)
   await ui.unmount()
 })
@@ -366,6 +367,8 @@ test("l'avatar change d'humeur selon la session : réflexion, travail, galère, 
   await $.tool.call({ tool: 'Edit', command: 'x' } as never)
   const typing = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...WORKING })
   expect(JSON.stringify(await typing.find({ type: 'Svg' }))).toContain('M12 95 L84 95')
+  await typing.press({ key: 'lookmenu' })
+  await typing.press({ key: 'layout-puces' }) // l'humeur en toutes lettres : pas dans la mise en page compacte
   expect(await found(typing, { type: 'Text', text: 'Écrit…' })).toBe(true)
   await typing.unmount()
   await $.tool.call({ tool: 'WebSearch', command: 'x' } as never)
@@ -446,11 +449,11 @@ test('réglages dans une fenêtre à part (pane) : ⚙ Personnaliser l’ouvre, 
   expect('worn ' + JSON.stringify(await pane.find({ key: 'wear-rousseur' })).includes('✓') + JSON.stringify(await pane.find({ key: 'wear-rouge' })).includes('✓')).toBe('worn truetrue')
   await pane.press({ key: 'wear-none' })
   expect('none ' + JSON.stringify(await pane.find({ key: 'wear-bonnet' })).includes('✓')).toBe('none false')
-  // Tailles au pas : compagnon Très grand (160) -> 168 px, jauges 10 -> 11 cases.
+  // Tailles au pas : compagnon Très grand (160) -> 168 px, jauges 6 -> 7 cases.
   await pane.press({ key: 'avpx-plus' })
   expect('px ' + await found(pane, { type: 'Text', text: '168 px' })).toBe('px true')
   await pane.press({ key: 'cells-plus' })
-  expect('cells ' + await found(pane, { type: 'Text', text: '11 cases' })).toBe('cells true')
+  expect('cells ' + await found(pane, { type: 'Text', text: '7 cases' })).toBe('cells true')
   // Fichier de widgets choisi dans une fenêtre Windows.
   await pane.press({ key: 'widgetspick' })
   expect('wfile ' + await found(pane, { type: 'Text', text: /D:\\w\.json/ })).toBe('wfile true')
@@ -570,7 +573,8 @@ test("langue : anglais sans réglage « language », français d'un clic", { tim
     props: { title: 'x', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   for (const c of ['layout', 'style', 'avatar', 'editor', 'widgets', 'pins', 'plugins', 'skills']) await pane.press({ key: `fold-c-${c}` }) // cartes repliées par défaut
-  for (const text of [/Active · 58min/, /⟲ Compact$/, /Sonnet 5\.5 ▾/]) expect(`${text}: ${await found(band, { type: 'Text', text })}`).toBe(`${text}: true`)
+  expect(JSON.stringify(await band.find({ key: 'compact' }))).toContain('⟲ Compact')
+  for (const text of [/Active · 58min/, /Sonnet 5\.5 ▾/]) expect(`${text}: ${await found(band, { type: 'Text', text })}`).toBe(`${text}: true`)
   expect(JSON.stringify(await band.find({ type: 'Svg' }))).toContain('saying hello')
   expect(JSON.stringify(await pane.find({ key: 'fold-c-layout' }))).toContain('Layout') // carte repliable : son titre est dans le bouton
   for (const text of [/^WARDROBE$/, /^Every choice applies right away/]) expect(`${text}: ${await found(pane, { type: 'Text', text })}`).toBe(`${text}: true`)
@@ -739,4 +743,128 @@ test('fenêtre de réglages : un skill ou un plugin cliqué change tout de suite
     CLI_SLOW_MS = 0
     CLI_LIST = null
   }
+})
+
+test("l'équipe : chaque sous-agent a sa ligne, son action, sa fiche, puis s'en va", { timeoutMs: 20000 }, async ($: any, on: any) => {
+  let agents: Record<string, unknown>[] = []
+  let polls = 0
+  const views: string[] = []
+  let during = false
+  let ui: any
+  on('tool.call', { tool: 'Read' }, async ($: any, e: any, next: any) => { during = await found(ui, { type: 'Text', text: /Lit src\/app\.ts/ }); return next(e) })
+  on('agent.list', () => { polls++; return { value: agents } as never })
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'a1' }) as never)
+  on('ui.view', (_: any, e: any) => { views.push(String(e.agentId)); return { value: { deny: 'no view here' } } as never })
+  const { calls, clock } = await setup($, on)
+  const agent = (id: string, type: string, description: string, more: object = {}) => ({
+    id, type, description, status: 'running', kind: 'local_agent', taskStatus: 'running', label: description, startTime: clock.now(),
+    cwd: 'C:/Users/u/demo', model: 'claude-haiku-5-5', contextWindowSize: 200000, tokenCount: 18000, tokenSamples: [], hasRow: true, cost: { usd: 0.12 }, ...more,
+  })
+  ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  expect(await found(ui, { key: 'crew' })).toBe(false) // aucun agent : la barre ne prend pas de place en plus
+
+  agents = [agent('a1', 'Explore', 'Chercher les tests'), agent('a2', 'Plan', 'Préparer le plan')]
+  await $.agent.spawn({ prompt: 'x', description: 'Chercher les tests', subagentType: 'Explore' } as never)
+  await clock.settle()
+  expect(JSON.stringify(await ui.find({ key: 'crewfold' }))).toContain('2 agents au travail')
+  expect(await found(ui, { type: 'Text', text: /Réfléchit….*Chercher les tests/ })).toBe(true)
+
+  // Pendant l'outil : ce qu'il fait et sur quoi ; un outil raté est compté.
+  await $.tool.call({ tool: 'Read', file_path: 'C:\\Users\\u\\demo\\src\\app.ts', agentId: 'a1' } as never)
+  expect(`pendant ${during}`).toBe('pendant true')
+  await $.tool.call({ tool: 'Bash', command: 'rate', agentId: 'a1' } as never)
+
+  // La fiche : dossier, modèle, tokens, outils, dernières actions ; la conversation s'ouvre là où l'application le permet, sinon un message.
+  await ui.press({ key: 'crew-btn-a1' })
+  for (const text of [/C:\/Users\/u\/demo/, /Haiku 5\.5 · 18k tokens \(9%\) · 2 outils · 1 ✗ · \$0\.12/, /↳ Lit src\/app\.ts/]) expect(`${text}: ${await found(ui, { type: 'Text', text })}`).toBe(`${text}: true`)
+  await ui.press({ key: 'crew-view-a1' })
+  expect(views).toEqual(['a1'])
+  expect(calls.some(c => c.startsWith('toast:Conversation non ouverte ici'))).toBe(true)
+  await ui.press({ key: 'crew-btn-a1' })
+  expect(await found(ui, { key: 'crew-card-a1' })).toBe(false)
+
+  // Repliée, l'équipe tient sur une ligne ; masquée dans les réglages, elle disparaît.
+  await ui.press({ key: 'crewfold' })
+  expect(`${await found(ui, { key: 'crew-a1' })} ${(await ui.findAll({ type: 'Svg' })).length}`).toBe('false 3') // le compagnon et les deux agents
+  await ui.press({ key: 'crewfold' })
+
+  // Un agent fini reste une minute, puis plus rien n'est relu.
+  agents = [{ ...agents[0], status: 'completed' }] // l'un est marqué fini, l'autre a déjà quitté la liste de Claude Code
+  await clock.advance(2000)
+  expect((await ui.findAll({ type: 'Text', text: /^Fini ·/ })).length).toBe(2)
+  agents = []
+  await clock.advance(62000)
+  expect(await found(ui, { key: 'crew' })).toBe(false)
+  const before = polls
+  await clock.advance(20000)
+  expect(polls).toBe(before)
+  await ui.unmount()
+})
+
+test('la musique : titre et boutons, commandes envoyées au lecteur, guetteur fermé quand on la masque', { timeoutMs: 20000 }, async ($: any, on: any) => {
+  const sent: string[] = []
+  let opened = 0
+  let closed = 0
+  let push: (piece: object) => void = () => undefined
+  const queue: object[] = []
+  const say = (o: object | null) => { const piece = { stream: 'stdout', text: `${JSON.stringify(o)}\r\n` }; queue.push(piece); push(piece) }
+  on('process.open', () => { opened++; return { value: { token: 'media' } } as never })
+  on('process.send', (_: any, e: any) => { sent.push(e.text); return { value: undefined } as never })
+  on('process.close', () => { closed++; queue.push({ exit: { code: 0, signal: null } }); push({}); return { value: undefined } as never })
+  on('process.read', async () => {
+    if (queue.length === 0) await new Promise<object>(resolve => { push = resolve })
+    return { value: queue.shift() } as never
+  })
+  const { calls, clock } = await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  await clock.advance(1)
+  expect(opened).toBe(1)
+  expect(await found(ui, { key: 'music' })).toBe(false) // rien ne joue : pas de ligne
+  const song = { app: 'Spotify.exe', title: 'Ma chanson', artist: 'Une artiste', playing: true, next: true, prev: true }
+  say(song)
+  await clock.settle()
+  expect(await found(ui, { type: 'Text', text: /Ma chanson · Une artiste · Spotify/ })).toBe(true)
+  for (const k of ['next', 'prev', 'toggle']) await ui.press({ key: `music-${k}` })
+  expect(sent).toEqual(['next\n', 'prev\n', 'toggle\n'])
+  // Le volume : absent si le lecteur n'en a pas ; − et + vont de 10 en 10 et s'affichent aussitôt, le haut-parleur coupe le son.
+  expect(await found(ui, { key: 'volume' })).toBe(false)
+  say({ ...song, volume: 84 })
+  await clock.settle()
+  for (const k of ['quieter', 'quieter', 'louder']) await ui.press({ key: `music-${k}` })
+  await ui.press({ key: 'music-mute' })
+  expect(sent.slice(3)).toEqual(['vol 80\n', 'vol 70\n', 'vol 80\n', 'mute\n'])
+  await clock.settle()
+  expect(await found(ui, { type: 'Text', text: /^80%$/ })).toBe(true)
+  // Une vidéo YouTube seule : « suivant » va à la fin, la lecture automatique fait le reste ; un message le dit.
+  expect(calls.some(c => c.startsWith('toast:La suite arrive'))).toBe(false)
+  say({ ...song, app: 'Chrome', jump: true })
+  await clock.settle()
+  await ui.press({ key: 'music-next' })
+  expect(calls.some(c => c.startsWith('toast:La suite arrive'))).toBe(true)
+  // Une radio en direct : pas de bouton « suivant » qui ne ferait rien.
+  say({ ...song, app: 'Chrome', next: false, prev: false, playing: false })
+  await clock.settle()
+  expect(`${await found(ui, { key: 'music-next' })} ${await found(ui, { key: 'music-toggle' })}`).toBe('false true')
+  // Masquée : le guetteur est fermé ; remontrée : il repart.
+  await ui.press({ key: 'lookmenu' })
+  await ui.press({ key: 'show-music' })
+  await clock.advance(1)
+  expect(`${closed} ${await found(ui, { key: 'music' })}`).toBe('1 false')
+  await ui.press({ key: 'show-music' })
+  await clock.advance(1)
+  expect(opened).toBe(2)
+  await ui.unmount()
+})
+
+test('le compagnon reste à droite, déplié comme réduit', async ($: any, on: any) => {
+  await setup($, on)
+  const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+  // Le dernier dessin de la rangée principale est le compagnon : tout le reste est avant lui.
+  const rightmost = async () => { const t = JSON.stringify(await ui.drawn()); return t.lastIndexOf('"Svg"') > Math.max(t.lastIndexOf('$1.00'), t.lastIndexOf('86%')) }
+  expect(await rightmost()).toBe(true)
+  const tree = JSON.stringify(await ui.drawn())
+  expect(Math.min(tree.lastIndexOf('⚙'), tree.lastIndexOf('−')) > tree.lastIndexOf('"Svg"')).toBe(true) // ses réglages, à sa droite
+  await ui.press({ key: 'collapse' })
+  expect(await rightmost()).toBe(true)
+  await ui.unmount()
 })

@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/band.png" width="720" alt="The band in VS Code: model, advisor, permissions, project and branch, cost, activity, context and usage gauges, with the companion asleep">
+  <img src="docs/band.png" width="720" alt="The band in VS Code: model, advisor, ponytail, project and branch, cost, then the context and usage gauges, with the companion on the right">
 </p>
 
 ---
@@ -52,8 +52,34 @@ This is my first open source project, with Claude as the coder. I hope plenty of
 | ⚡ **Cache** | whether the prompt cache is warm, and for how long | see why it matters |
 | 🧠 **Context** | how full the context window is | compact it (⟲ Compact) |
 | ⏳ **5 hours / 📅 7 days** | your usage limits and when they reset | |
+| 👾 **Agents** | one line per subagent at work: what it is doing, on which file, for how long, tokens used | open its card (task, folder, model, tokens, last actions) |
+| 🎵 **Music** (Windows) | what is playing in Spotify, a browser (YouTube…), Media Player… | previous, play / pause, next, volume, mute |
 
 Plus optional widgets (time, date, session length, messages, tools run, tokens, cost per hour, changed files, active plugins, active skills), **your own widgets** from a shell command, and **shortcut buttons** for any plugin command.
+
+### Your subagents at work
+
+<p align="center">
+  <img src="docs/agents.png" width="640" alt="The compact band with three subagents working: each has its pixel character, what it is doing, on which file, its time and its tokens">
+</p>
+
+<p align="center">
+  <img src="docs/agents.gif" width="400" alt="The pixel characters in motion: typing, reading, running a command, browsing, thinking, done, and the music equalizer">
+</p>
+
+When Claude starts subagents, each one shows up as a small pixel character holding whatever it is using: a keyboard, a magnifier, a globe, a terminal. When it is done it falls asleep with a ✓, and leaves the band a minute later. No subagents, no extra space taken.
+
+Click a name to see its task and last actions. Click **▾ 3 agents working** to fold them all on one line. To hide them for good: **Display → Agents** in the settings.
+
+### Your music
+
+On Windows, the band shows the song playing, whichever player it comes from: Spotify, a YouTube tab, Media Player. You can pause, skip, and turn the volume up or down. There is no account to connect.
+
+A few things worth knowing:
+
+- **Next on YouTube:** a single video has no "next" button for Windows, so the band jumps to the end and autoplay starts the following one a few seconds later. Autoplay has to be on. Live streams cannot be skipped.
+- **Volume:** **−** and **+** change the player only, not the whole PC. In a browser, that means every tab. A click on the speaker mutes it.
+- **Hide it:** **Display → Music** in the settings.
 
 ## Install
 
@@ -79,18 +105,18 @@ claude plugin update statusband@statusband
 
 Then `/reload-plugins`. See the [CHANGELOG](CHANGELOG.md) for what changed.
 
-**Requirements:** Claude Code with plugin UI support. Tested with Claude Code 2.1.319 and the VS Code extension 2.1.337 on Windows; its test suite also passes on Linux with Claude Code 2.1.346. The companion needs the VS Code panel or the desktop app (the terminal cannot draw it).
+**Requirements:** Claude Code with plugin UI support. I use it on Windows, with Claude Code 2.1.346 and the VS Code extension 2.1.357. The tests also run on Linux and macOS. The companion needs the VS Code panel or the desktop app (the terminal cannot draw it).
 
 ## Customize everything
 
-Nearly every part of the band can be changed. Click **⚙** under the companion, or type `/statusband`: every choice applies right away and is saved.
+Nearly every part of the band can be changed. Click **⚙** next to the companion, or type `/statusband`: every choice applies right away and is saved.
 
 <table>
 <tr>
 <td width="40%"><img src="docs/settings.png" alt="The settings window: what the band shows comes first, every other section is folded"></td>
 <td>
 
-- **Layout:** 7 arrangements, each with a live preview.
+- **Layout:** 8 arrangements, each with a live preview. **Compact** is the default in VS Code: chips, then the gauges side by side.
 - **Style:** 5 chip styles, 9 gauge styles, 12 color palettes (one colorblind-friendly), gauge length.
 - **Companion:** 8 characters or your own `.svg`, 22 clothes, size, lively or calm animations, and a gallery of every mood.
 - **Display:** show or hide each chip and gauge.
@@ -124,7 +150,7 @@ Nearly every part of the band can be changed. Click **⚙** under the companion,
 ### Layouts
 
 <p align="center">
-  <img src="docs/layouts.png" alt="The seven layouts: chips, gauges on top, companion left, companion on top, companion center, card, one line">
+  <img src="docs/layouts.png" alt="The eight layouts: compact, chips, gauges on top, companion left, companion on top, companion center, card, one line">
 </p>
 
 ### Widgets
@@ -180,7 +206,7 @@ The **Wardrobe** has 22 items in four slots: head (cap, beanie, headphones, bow,
 
 ## 2. A companion: an .svg file
 
-`/statusband` → **Companion** → **＋ Add .svg files…**, or **📂 Change folder…** to use your own folder (default `~/.claude/statusband/avatars`). Both pickers are Windows-only; elsewhere, copy the files into the folder.
+`/statusband` → **Companion** → **＋ Add .svg files…**, or **📂 Change folder…** to use your own folder (default `~/.claude/statusband/avatars`). On Linux, both need `zenity` or `kdialog`; without them, copy the files into the folder.
 
 ```xml
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
@@ -261,7 +287,7 @@ Contributions are welcome: open an issue or a pull request.
 
 **Network:** `raw.githubusercontent.com` only: the repository's `plugin.json`, to know if a new version is out, then its `CHANGELOG.md` when one is, to show what changes. Nothing is sent. statusband never reads your Claude login or token: everything comes from Claude Code's plugin API. At most every 6 hours; turn it off in the settings (Updates: No). A widget command can reach the network too.
 
-**Reads:** `~/.claude/settings.json`, `.ponytail-active`, the widgets file, the avatars folder, VS Code's `settings.json`, and the session usage given by Claude Code. When the settings window is open: each plugin's `plugin.json` (name, author) and the `SKILL.md` header of each skill (first 2,000 characters).
+**Reads:** `~/.claude/settings.json`, `.ponytail-active`, the widgets file, the avatars folder, VS Code's `settings.json`, the session usage and the list of subagents given by Claude Code (with the file, command or search of their last actions, shown in the band, kept in memory only), and the song playing (title, artist, player) from Windows, in memory only. When the settings window is open: each plugin's `plugin.json` (name, author) and the `SKILL.md` header of each skill (first 2,000 characters).
 
 **Writes:**
 
@@ -278,6 +304,7 @@ Contributions are welcome: open an issue or a pull request.
 | Program | When |
 |---|---|
 | `git status` (with `core.fsmonitor` disabled) | automatically |
+| `powershell` (Windows), one kept open to read the song playing and send it your clicks | while the band is shown, unless Music is hidden |
 | the commands of widgets you added | automatically |
 | `claude plugin list --json` | when the settings window is open (8 s max, result kept 30 s) |
 | `claude plugin marketplace update` and `claude plugin update` | on a click of the update chip |
@@ -290,6 +317,7 @@ Contributions are welcome: open an issue or a pull request.
 
 ## Known limits
 
+- Music: Windows only for now. In a browser, the band shows the browser's name, not the site. VLC needs a plugin to tell Windows what it plays ([vlc-win10smtc](https://github.com/spmn/vlc-win10smtc)).
 - No companion in the terminal (no SVG there).
 - In the panel, images are not clickable and there is no slider to drag.
 - File pickers on Linux need `zenity` or `kdialog` and a screen; without them (or on a remote server), the band tells you which folder to copy your files into.

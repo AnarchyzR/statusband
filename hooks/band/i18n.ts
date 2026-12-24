@@ -17,6 +17,30 @@ export const tr = (lang: Lang) => (fr: string, ...args: unknown[]): string => {
 }
 
 export const EN: Record<string, string> = {
+  // La musique
+  'Musique': 'Music',
+  'La suite arrive dans quelques secondes (lecture automatique)': 'Next one coming in a few seconds (autoplay)',
+  'lecteur introuvable': 'player not found',
+  // L'équipe : les sous-agents
+  'Agents': 'Agents',
+  'Compacte': 'Compact',
+  '5 h': '5 h',
+  '7 j': '7 d',
+  '{0} agents au travail': '{0} agents working',
+  '{0} agent au travail': '{0} agent working',
+  'Agents : terminé': 'Agents: done',
+  'Fini': 'Done',
+  'Arrêté': 'Stopped',
+  'Attend la suite': 'Waiting',
+  'Voir sa conversation': 'View its conversation',
+  'Conversation non ouverte ici : elle est dans la liste des tâches de Claude Code ({0})': 'Could not open the conversation here: find it in Claude Code\'s task list ({0})',
+  'Lit {0}': 'Reading {0}',
+  'Écrit {0}': 'Writing {0}',
+  'Cherche {0}': 'Searching {0}',
+  'Lance {0}': 'Running {0}',
+  'Web : {0}': 'Web: {0}',
+  'Délègue {0}': 'Delegating {0}',
+  'Utilise {0}': 'Using {0}',
   // Barre : puces, jauges, valeurs
   'Modèle': 'Model',
   'Advisor': 'Advisor',

@@ -1,0 +1,34 @@
+# Every check, on the three systems. Read-only: no secret, nothing published.
+# Claude Code is pinned so that a red cross means "we broke something", not "a new version came out": raise it by hand.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-26-intel] # Intel: the Apple silicon queue is often full, and jobs then fail without having run
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.346
+      - run: claude plugin validate .
+      - run: node --test tests/logic.check.ts
+      - run: claude plugin test .

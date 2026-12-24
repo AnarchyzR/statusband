@@ -23,7 +23,7 @@ Open an [issue](https://github.com/AnarchyzR/statusband/issues) and include:
    node --test tests/logic.check.ts
    ```
 
-   All of them must pass.
+   All of them must pass. GitHub runs them again on Linux, Windows and macOS once you open the pull request.
 4. Open a pull request that explains what changes and why.
 
 ## Text in both languages

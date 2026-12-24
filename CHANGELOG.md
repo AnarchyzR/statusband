@@ -2,6 +2,30 @@
 
 All notable changes to **statusband** are listed here.
 
+## [1.3.0] - 2026-12-24
+
+A smaller band that shows your subagents at work and lets you control your music.
+
+### New
+- Subagents: each one gets its own line and a small pixel character. See what it is doing, on which file, for how long and how many tokens it used.
+- Music, on Windows: see what is playing in Spotify, your browser and most players. Pause, skip and change the volume without leaving VS Code.
+- Compact layout: the band takes about half the height it used to. It is now the default in VS Code.
+- Prefer the old look? Open ⚙, then Layout, and pick Chips. If you had already chosen a layout, nothing changes for you.
+
+### Good to know
+- Click a subagent to see its task, folder, model, cost and last actions. It leaves the band one minute after it finishes. Click the "agents working" line to fold them all.
+- On a single YouTube video, "next" jumps to the end and lets autoplay do the rest, so the next one takes a few seconds to start.
+- The volume buttons change the player, not the whole PC. In a browser, that means every tab.
+- Both can be hidden in the settings, under Display.
+
+### Changed
+- In the compact and one-line bands, the companion always sits on the right.
+- Borders and plain text now follow your VS Code theme, light or dark. Empty gauge cells are easier to see.
+
+### Behind the scenes
+- Every change is now tested automatically on Linux, Windows and macOS.
+- The README had fallen behind: new pictures, and it no longer says that the file pickers only work on Windows.
+
 ## [1.2.1] - 2026-12-12
 
 - Settings window: it no longer opens empty. The plugin and skill lists (`claude plugin list`, several seconds on Windows, and one file per skill) are read outside the drawing, then shown when ready ("Reading plugins…" meanwhile). Before, the drawing waited for them, and a drawing held too long was dropped until the panel was resized.

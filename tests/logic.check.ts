@@ -1,3 +1,5 @@
+import { appName, mediaArgv, mediaSvg, parseTrack } from '../hooks/band/media.ts'
+import { ACT_LABELS, actEnd, actOf, actStart, crewColor, crewRows, crewSvg, fmtAge, KEEP_MS, shortPath, syncCrew } from '../hooks/band/crew.ts'
 import { readAnchors, SLOTS, toggleWear, WARDROBE, wearOf, wearSvg } from '../hooks/band/wardrobe.ts'
 import { EN, langOf, tr } from '../hooks/band/i18n.ts'
 import { readFileSync } from 'node:fs'
@@ -302,6 +304,7 @@ test('traductions : chaque texte affiché a sa version anglaise', () => {
     ...Object.values(CHARS).map(c => c.label), ...Object.values(MOOD_LABEL), ...Object.values(MOOD_ALT), ...Object.values(TASK_LABEL),
     ...GALLERY.flatMap(g => [g[1], g[4]]), ...WARDROBE.map(w => w.label), ...SLOTS.map(s => s[1]),
   ]
+  labels.push(...Object.values(ACT_LABELS))
   for (const l of labels) if (l !== '') wanted.add(l)
   // Les textes des miniatures de mise en page.
   for (const [id] of LAYOUTS) layoutPreview(id, false, undefined, t => (/[A-Za-zÀ-ÿ]{2}/.test(t) && wanted.add(t), t))
@@ -318,4 +321,64 @@ test('VS Code et ses cousins : un settings.json par éditeur, VS Code en premier
   assert.equal(settingsPaths('linux', { HOME: '/home/u' })[2], '/home/u/.config/VSCodium/User/settings.json')
   assert.equal(settingsPaths('mac', { HOME: '/Users/u' })[1], '/Users/u/Library/Application Support/Code - Insiders/User/settings.json')
   assert.equal(settingsPath('linux', { HOME: '/home/u', XDG_CONFIG_HOME: '/x' }), '/x/Code/User/settings.json')
+})
+
+test("l'équipe : action lue dans l'outil, chemins courts, durées", () => {
+  assert.deepEqual(actOf({ tool: 'Read', file_path: 'C:\\p\\a.ts' }), { label: 'Lit {0}', what: 'C:\\p\\a.ts', tool: 'Read' })
+  assert.equal(actOf({ tool: 'Bash', command: 'npm  test\n--x', description: '' }).what, 'npm test --x')
+  assert.equal(actOf({ tool: 'mcp__github__get_issue' }).what, 'github · get_issue')
+  assert.equal(actOf({ tool: 'Grep' }).what, 'Grep') // sans argument : le nom de l'outil
+  assert.equal(shortPath('C:\\Dev\\app\\src\\a.ts', 'c:\\dev\\app'), 'src/a.ts')
+  assert.equal(shortPath('/etc/nginx/conf.d/x.conf', '/home/u'), '…/conf.d/x.conf')
+  assert.equal(shortPath('npm test', '/home/u'), 'npm test')
+  assert.deepEqual([fmtAge(42_000), fmtAge(185_000), fmtAge(3_900_000)], ['42s', '3min05', '1h05'])
+})
+
+test("l'équipe : la liste de Claude Code fait foi, un agent fini reste une minute, un agent repris revient", () => {
+  const info = (id: string, status: string, startTime = 0) => ({ id, type: 'Explore', description: 'd', status, startTime, cwd: '/w', tokenCount: 0 })
+  let c = actStart({}, 'a', actOf({ tool: 'Read', file_path: '/w/x' }))
+  assert.deepEqual(crewRows(c, 0), []) // inconnu de la liste : pas montré
+  c = syncCrew(c, [info('b', 'running', 5), info('a', 'running')], 0)
+  assert.deepEqual(crewRows(c, 0).map(r => [r.id, r.state]), [['a', 'work'], ['b', 'think']])
+  c = actEnd(c, 'a', true)
+  assert.deepEqual([c.a!.busy, c.a!.errors, c.a!.tools], [0, 1, 1])
+  c = syncCrew(c, [info('a', 'completed'), info('b', 'idle')], 1000)
+  assert.equal(syncCrew(c, [info('a', 'completed')], 9000).a!.endedAt, 1000)
+  assert.deepEqual(crewRows(c, 2000).map(r => r.state), ['done'])
+  assert.deepEqual(crewRows(c, 1000 + KEEP_MS), [])
+  assert.equal(crewRows(syncCrew(c, [info('a', 'running')], 3000), 1e9).length, 1)
+  // Retiré de la liste dès qu'il a fini : gardé une minute comme fini, puis oublié ; un id jamais listé est oublié tout de suite.
+  const left = syncCrew(syncCrew({}, [info('z', 'running')], 0), [], 5000)
+  assert.deepEqual(crewRows(left, 5000).map(r => [r.id, r.state]), [['z', 'done']])
+  assert.deepEqual(syncCrew(left, [], 5000 + KEEP_MS), {})
+  assert.deepEqual(syncCrew(actStart({}, 'interne', actOf({ tool: 'Read' })), [], 0), {})
+})
+
+test("l'équipe : un dessin valide par état, une couleur stable par type", () => {
+  for (const s of ['work', 'think', 'wait', 'done', 'fail'] as const) {
+    const svg = crewSvg(s, '#d97757', 'Bash')
+    assert.equal((svg.match(/<(rect|g|svg)\b([^>]*[^/])?>/g) ?? []).length, (svg.match(/<\/(rect|g|svg)>/g) ?? []).length, s)
+  }
+  assert.equal(crewColor('mon-agent'), crewColor('mon-agent'))
+  assert.match(crewColor('mon-agent'), /^#[0-9a-f]{6}$/)
+})
+
+test('la musique : lignes du guetteur, noms de lecteurs, script sans guillemet double', () => {
+  assert.deepEqual(parseTrack('{"app":"Spotify.exe","title":"Été  78","artist":"A","playing":true,"next":true,"prev":false}'), { app: 'Spotify', title: 'Été 78', artist: 'A', playing: true, next: true, prev: false, jump: false, volume: null })
+  assert.deepEqual([40.4, 250, -3, '40'].map(volume => parseTrack(JSON.stringify({ title: 'a', volume }))?.volume), [40, 100, 0, null])
+  assert.equal(parseTrack('null'), null)
+  assert.equal(parseTrack('{"title":""}'), null)
+  assert.equal(parseTrack('{"title":'), undefined)
+  assert.deepEqual(['SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify', 'MSEdge._xyz.Default', '308046B0AF4A39CB', 'Acme.Player_8wek!App', 'foobar2000.exe'].map(appName), ['Spotify', 'Edge', 'Firefox', 'Player', 'foobar2000'])
+  assert.equal(mediaArgv().some(a => a.includes('"')), false) // le script est un argument de ligne de commande
+  assert.equal(/animate/.test(mediaSvg(false, '#fff')), false)
+  // Une animation dont les listes n'ont pas la même longueur, ou des temps qui reculent, ne bouge pas du tout.
+  const anims = [...mediaSvg(true, '#fff').matchAll(/values="([^"]+)" keyTimes="([^"]+)" calcMode="spline" keySplines="([^"]+)"/g)]
+  assert.equal(anims.length, 10)
+  for (const [, values, times, splines] of anims) {
+    const at = times!.split(';').map(Number)
+    assert.deepEqual([values!.split(';').length, splines!.split(';').length, at[0], at.at(-1)], [at.length, at.length - 1, 0, 1])
+    assert.ok(at.every((x, i) => i === 0 || x > at[i - 1]!))
+    assert.ok(values!.split(';').every(v => Number(v) >= 0 && Number(v) <= 16))
+  }
 })

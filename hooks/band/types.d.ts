@@ -26,8 +26,18 @@ export type Catalog = {
   modes: Record<string, string>
 }
 
+// Les sous-agents de la session, par identifiant : même forme que Crew dans crew.ts (ce fichier ne peut rien importer).
+export type CrewStore = Record<string, {
+  info: { id: string; type: string; description: string; status: string; startTime: number; cwd: string; parentId?: string; model?: string; contextWindowSize?: number; tokenCount: number; cost?: { usd: number } } | null
+  busy: number
+  tools: number
+  errors: number
+  endedAt: number
+  acts: { label: string; what: string; tool: string }[]
+}>
+
 declare module 'claude-code' {
   interface PluginState {
-    statusband: { outputs: Record<string, string>; stats: { turns: number; tools: number; errors: number; streak: number; turnStart: number; lastTurnMs: number }; chosen: { effort: string; advisor: string; caveman: string; model: string; ponytail: string }; snap: Snap; ui: { menu: string; palette: string; avatar: string; branches: string[]; collapsed: string; layout: string; scale: string; hidden: string; prefs: Record<string, string> }; t0: number; catalog: Catalog | null; mood: { state: 'sleep' | 'think' | 'work' | 'struggle' | 'done' | 'hello' | 'squish'; errors: number }; task: string }
+    statusband: { outputs: Record<string, string>; stats: { turns: number; tools: number; errors: number; streak: number; turnStart: number; lastTurnMs: number }; chosen: { effort: string; advisor: string; caveman: string; model: string; ponytail: string }; snap: Snap; ui: { menu: string; palette: string; avatar: string; branches: string[]; collapsed: string; layout: string; scale: string; hidden: string; prefs: Record<string, string> }; t0: number; catalog: Catalog | null; mood: { state: 'sleep' | 'think' | 'work' | 'struggle' | 'done' | 'hello' | 'squish'; errors: number }; task: string; crew: CrewStore; media: { app: string; title: string; artist: string; playing: boolean; next: boolean; prev: boolean; jump: boolean; volume: number | null } | null }
   }
 }

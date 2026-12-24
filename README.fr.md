@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/band.png" width="720" alt="La barre dans VS Code : modèle, conseiller, permissions, projet et branche, coût, activité, jauges de contexte et d'usage, compagnon endormi">
+  <img src="docs/band.png" width="720" alt="La barre dans VS Code : modèle, advisor, ponytail, projet et branche, coût, puis les jauges de contexte et d'usage, avec le compagnon à droite">
 </p>
 
 ---
@@ -52,8 +52,34 @@ C'est mon premier projet partagé en open source, avec Claude comme codeur. J'es
 | ⚡ **Cache** | si le cache est actif, et pour combien de temps | comprendre pourquoi c'est important |
 | 🧠 **Contexte** | le remplissage de la fenêtre de contexte | le compacter (⟲ Compacter) |
 | ⏳ **5 heures / 📅 7 jours** | tes limites d'usage et quand elles repartent à zéro | |
+| 👾 **Agents** | une ligne par sous-agent au travail : ce qu'il fait, sur quel fichier, depuis quand, ses tokens | ouvrir sa fiche (mission, dossier, modèle, tokens, dernières actions) |
+| 🎵 **Musique** (Windows) | ce qui joue dans Spotify, un navigateur (YouTube…), le Lecteur multimédia… | précédent, lecture / pause, suivant, volume, muet |
 
 En plus : des widgets au choix (heure, date, durée de session, messages, outils lancés, tokens, coût par heure, fichiers modifiés, plugins actifs, skills actifs), **tes propres widgets** tirés d'une commande, et des **boutons raccourcis** vers les commandes de tes plugins.
+
+### Tes sous-agents au travail
+
+<p align="center">
+  <img src="docs/agents.fr.png" width="640" alt="La barre compacte avec trois sous-agents au travail : chacun a son personnage en pixels, ce qu'il fait, sur quel fichier, son temps et ses tokens">
+</p>
+
+<p align="center">
+  <img src="docs/agents.gif" width="400" alt="Les personnages en mouvement : écrire, lire, lancer une commande, aller sur le web, réfléchir, fini, et l'égaliseur de la musique">
+</p>
+
+Quand Claude lance des sous-agents, chacun apparaît sous la forme d'un petit personnage en pixels, avec ce qu'il utilise en main : clavier, loupe, globe, terminal. Quand il a fini, il s'endort avec un ✓ et quitte la barre une minute après. Pas de sous-agent, pas de place perdue.
+
+Clique sur un nom pour voir sa mission et ses dernières actions. Clique sur **▾ 3 agents au travail** pour tout replier sur une ligne. Pour ne plus les voir : **Affichage → Agents** dans les réglages.
+
+### Ta musique
+
+Sous Windows, la barre montre le morceau en cours, d'où qu'il vienne : Spotify, un onglet YouTube, le Lecteur multimédia. Tu peux mettre en pause, passer au suivant, monter ou baisser le son. Aucun compte à connecter.
+
+Trois choses à savoir :
+
+- **« Suivant » sur YouTube :** pour Windows, une vidéo seule n'a pas de bouton « suivant ». La barre va donc à la fin, et la lecture automatique lance la suivante quelques secondes après. Il faut qu'elle soit activée. Un direct ne se passe pas.
+- **Le volume :** **−** et **+** changent le lecteur, pas tout le PC. Dans un navigateur, ça vaut pour tous les onglets. Un clic sur le haut-parleur coupe le son.
+- **Pour la masquer :** **Affichage → Musique** dans les réglages.
 
 ## Installation
 
@@ -79,18 +105,18 @@ claude plugin update statusband@statusband
 
 Puis `/reload-plugins`. Le [CHANGELOG](CHANGELOG.md) dit ce qui a changé.
 
-**Il faut :** une version de Claude Code qui affiche l'interface des plugins. Testé avec Claude Code 2.1.319 et l'extension VS Code 2.1.337 sous Windows ; ses tests passent aussi sous Linux avec Claude Code 2.1.346. Le compagnon s'affiche dans le panneau VS Code ou l'application de bureau (le terminal ne sait pas le dessiner).
+**Il faut :** une version de Claude Code qui affiche l'interface des plugins. Je l'utilise sous Windows, avec Claude Code 2.1.346 et l'extension VS Code 2.1.357. Les tests tournent aussi sous Linux et macOS. Le compagnon s'affiche dans le panneau VS Code ou l'application de bureau (le terminal ne sait pas le dessiner).
 
 ## Tout se personnalise
 
-Presque tout dans la barre se règle. Clic sur **⚙** sous le compagnon, ou `/statusband` : chaque choix s'applique tout de suite et reste enregistré.
+Presque tout dans la barre se règle. Clique sur **⚙** à côté du compagnon, ou tape `/statusband` : chaque choix s'applique tout de suite et reste enregistré.
 
 <table>
 <tr>
 <td width="40%"><img src="docs/settings.fr.png" alt="La fenêtre de réglages : ce que montre la barre d'abord, toutes les autres sections repliées"></td>
 <td>
 
-- **Mise en page :** 7 dispositions, chacune avec son aperçu.
+- **Mise en page :** 8 dispositions, chacune avec son aperçu. **Compacte** est celle par défaut dans VS Code : les puces, puis les jauges côte à côte.
 - **Style :** 5 styles de puce, 9 styles de jauge, 12 palettes (dont une pour les daltoniens), longueur des jauges.
 - **Compagnon :** 8 personnages ou ton propre `.svg`, 22 habits, la taille, des animations vivantes ou calmes, et une galerie de toutes les humeurs.
 - **Affichage :** montrer ou masquer chaque puce et chaque jauge.
@@ -124,7 +150,7 @@ Presque tout dans la barre se règle. Clic sur **⚙** sous le compagnon, ou `/s
 ### Mises en page
 
 <p align="center">
-  <img src="docs/layouts.png" alt="Les sept mises en page">
+  <img src="docs/layouts.png" alt="Les huit mises en page">
 </p>
 
 ### Widgets
@@ -185,7 +211,7 @@ La **garde-robe** compte 22 habits en quatre emplacements : tête (casquette, bo
 ## 2. Un compagnon : un fichier .svg
 
 `/statusband` → carte **Compagnon** → **＋ Ajouter des .svg…**, ou **📂 Changer de dossier…** pour utiliser ton propre dossier
-(par défaut `~/.claude/statusband/avatars`). Ces deux fenêtres sont pour Windows ; ailleurs, copie les fichiers dans le dossier.
+(par défaut `~/.claude/statusband/avatars`). Sous Linux, il faut `zenity` ou `kdialog` ; sans eux, copie les fichiers dans le dossier.
 
 ```xml
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
@@ -273,7 +299,7 @@ Les contributions sont bienvenues : ouvre une issue ou une pull request.
 
 **Réseau** : seulement `raw.githubusercontent.com` : le `plugin.json` du dépôt, pour savoir si une nouvelle version est sortie, puis son `CHANGELOG.md` quand c'est le cas, pour montrer ce qui change. Rien n'est envoyé. statusband ne lit jamais ta connexion ni ton jeton Claude : tout vient de l'API des plugins de Claude Code. Au plus toutes les 6 heures ; à couper dans les réglages (Mises à jour : Non). Une commande de widget, elle, peut utiliser le réseau.
 
-**Lit** : `~/.claude/settings.json`, `.ponytail-active`, le fichier de widgets, le dossier des avatars, le `settings.json` de VS Code,
+**Lit** : la liste des sous-agents donnée par Claude Code (avec le fichier, la commande ou la recherche de leurs dernières actions, montrés dans la barre, gardés en mémoire seulement), le morceau en cours (titre, artiste, lecteur) donné par Windows, en mémoire seulement, `~/.claude/settings.json`, `.ponytail-active`, le fichier de widgets, le dossier des avatars, le `settings.json` de VS Code,
 et l'usage de la session fourni par Claude Code. Quand la fenêtre de réglages est ouverte : le `plugin.json` de chaque plugin (nom, auteur) et l'en-tête du `SKILL.md` de chaque skill (2 000 premiers caractères).
 
 **Écrit** :
@@ -291,6 +317,7 @@ et l'usage de la session fourni par Claude Code. Quand la fenêtre de réglages 
 | Programme | Quand |
 |---|---|
 | `git status` (avec `core.fsmonitor` désactivé) | automatiquement |
+| `powershell` (Windows), un seul gardé ouvert pour lire le morceau en cours et lui passer tes clics | tant que la barre est affichée, sauf si Musique est masquée |
 | les commandes des widgets que tu as ajoutés | automatiquement |
 | `claude plugin list --json` | quand la fenêtre de réglages est ouverte (8 s max, résultat gardé 30 s) |
 | `claude plugin marketplace update` et `claude plugin update` | sur un clic de la puce de mise à jour |
@@ -303,6 +330,7 @@ et l'usage de la session fourni par Claude Code. Quand la fenêtre de réglages 
 « Caveman Off » envoie le message `normal answers`, qui compte comme un tour.
 
 ## Limites connues
+- Musique : Windows seulement pour l'instant. Dans un navigateur, la barre donne le nom du navigateur, pas celui du site. VLC a besoin d'une extension pour dire à Windows ce qu'il joue ([vlc-win10smtc](https://github.com/spmn/vlc-win10smtc)).
 - Pas de compagnon dans le terminal (pas de SVG).
 - Dans le panneau, on ne peut pas cliquer sur une image, et il n'y a pas de curseur à faire glisser.
 - Fenêtres de choix sous Linux : il faut `zenity` ou `kdialog` et un écran ; sinon (ou sur un serveur distant), la barre dit dans quel dossier copier tes fichiers.

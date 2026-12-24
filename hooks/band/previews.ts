@@ -2,6 +2,7 @@
 // dans le même ordre que draw() les pose.
 
 export const LAYOUTS = [
+  ['compacte', 'Compacte'],
   ['puces', 'Puces'],
   ['jauges', 'Jauges en haut'],
   ['gauche', 'Compagnon à gauche'],
@@ -61,7 +62,10 @@ export function layoutPreview(id: Layout, active: boolean, art?: string, L: (s: 
   const frame = `<rect x="1" y="1" width="${W - 2}" height="${H - 2}" rx="8" fill="#16181d" stroke="${active ? '#60a5fa' : '#2b2f37'}" stroke-width="${active ? 2.2 : 1.2}"/>`
   const av = 40
   let body = ''
-  if (id === 'puces' || id === 'jauges') {
+  if (id === 'compacte') {
+    body = buddy(W - 50, 7, 34, art) + chipBlock(8, 9, 122, CHIPS.filter(([l]) => l !== 'Advisor' && l !== 'Cache')).svg + gear(W - 13, 20) + minus(W - 13, 34) +
+      BARS.map(([label, p, color], i) => txt(8 + i * 42, 32, label, '#9ca3af', 6) + txt(34 + i * 42, 32, `${Math.round(p * 100)}%`, color, 6)).join('')
+  } else if (id === 'puces' || id === 'jauges') {
     const first = id === 'puces' ? chipBlock(8, 9, 120) : barBlock(8, 10)
     const second = id === 'puces' ? barBlock(8, 9 + first.h + 6) : chipBlock(8, 10 + first.h + 6, 120)
     body = first.svg + second.svg + (id === 'puces' ? minus(128, 17) : '') + buddy(W - av - 8, 14, av, art) + gear(W - 16, 70)
@@ -81,8 +85,8 @@ export function layoutPreview(id: Layout, active: boolean, art?: string, L: (s: 
       txt(64, 14, 'LIMITES', '#60a5fa', 6.5, ' font-weight="bold"') + barBlock(64, 19, 4).svg +
       minus(W - 16, 14) + buddy(W - av - 6, 22, av, art) + gear(W - 16, 76)
   } else {
-    body = buddy(8, 39, 22, art) + txt(34, 52, 'Opus', '#e5e7eb', 7, ' font-weight="bold"') +
-      txt(56, 52, '13%', '#4ade80', 7) + txt(78, 52, '42%', '#fbbf24', 7) + txt(100, 52, '85%', '#f87171', 7) + txt(122, 52, '$34', '#e5e7eb', 7) + txt(146, 52, '+ Déplier', '#6b7280', 6.5)
+    body = buddy(W - 30, 39, 22, art) + txt(8, 52, 'Opus', '#e5e7eb', 7, ' font-weight="bold"') +
+      txt(30, 52, '13%', '#4ade80', 7) + txt(52, 52, '42%', '#fbbf24', 7) + txt(74, 52, '85%', '#f87171', 7) + txt(96, 52, '$34', '#e5e7eb', 7) + txt(120, 52, '+ Déplier', '#6b7280', 6.5)
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${frame}${body}</svg>`.replace(/>([^<>]+)<\/text>/g, (_m, t: string) => `>${L(t)}</text>`)
 }
