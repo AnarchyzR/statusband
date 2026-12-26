@@ -10,7 +10,7 @@ import { applyLook, BACKGROUNDS, FONTS, settingsPaths, restoreLook } from './loo
 import type { Platform } from './look'
 import type { Catalog, Snap } from './types'
 import {
-  ADVISORS, advisorId, advisorName, baseName, cacheState, cells, compactLevel, contextPct, effortColor, effortLabel, effortOf,
+  ADVISORS, advisorId, advisorIgnored, advisorName, aliasNames, NEWEST_SINCE, olderThan, baseName, cacheState, cells, compactLevel, contextPct, effortColor, effortLabel, effortOf,
   fmtCost, fmtTokens, limitOf, modelName, withLimits, PALETTES, paletteOf, parseGit, timeLeft, toneColor,
 } from './logic'
 import type { Palette } from './logic'
@@ -321,7 +321,7 @@ async function skillMode($: EngineInterface, file: string): Promise<'' | 'manual
 }
 
 // Réglages lus à chaque affichage (petits fichiers) : /advisor, /effort et le niveau ponytail changent sans recharger.
-async function readExtras($: EngineInterface): Promise<{ settings: unknown; advisor: string; advisorKey: string; ponytail: string }> {
+async function readExtras($: EngineInterface): Promise<{ settings: unknown; advisorKey: string; ponytail: string }> {
   const dir = await claudeDir($)
   let settings: unknown = null
   try {
@@ -331,7 +331,17 @@ async function readExtras($: EngineInterface): Promise<{ settings: unknown; advi
   }
   const raw = (settings as { advisorModel?: unknown } | null)?.advisorModel
   const ponytail = (await $.fs.read(`${dir}/.ponytail-active`).catch(() => '')).trim()
-  return { settings, advisor: advisorName(raw), advisorKey: advisorId(raw), ponytail }
+  return { settings, advisorKey: advisorId(raw), ponytail }
+}
+// La version de Claude Code, lue une fois ; '' si elle est inconnue.
+let engineVersion = ''
+async function versionOfEngine($: EngineInterface): Promise<string> {
+  try {
+    if (engineVersion === '') engineVersion = (await $.session.version()).version
+  } catch {
+    // Claude Code trop ancien pour dire sa version
+  }
+  return engineVersion
 }
 
 const langNow = async ($: EngineInterface) => langOf(await $.store.get('lang').catch(() => ''), (await readExtras($).catch(() => ({ settings: null }))).settings)
@@ -584,8 +594,10 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       const extras = await readExtras($)
       const pick1 = { ...CHOSEN0, ...(await read($, chosen).catch(() => CHOSEN0)) } // un état d'une version plus ancienne n'a pas tous les champs
       const { settings, ponytail } = extras
-      const advisor = pick1.advisor !== '' ? advisorName(pick1.advisor) : extras.advisor
+      const engine = await versionOfEngine($)
+      const names = aliasNames(engine, live.model)
       const advisorKey = pick1.advisor !== '' ? advisorId(pick1.advisor) : extras.advisorKey
+      const advisor = advisorName(advisorKey, names)
       const state = await read($, ui)
       const menu = state.menu
       const branches = state.branches ?? []
@@ -625,7 +637,8 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         return motion === 'calme' ? calm(svg) : svg
       }
       const effort = pick1.effort || effortOf(settings, live.rawModel)
-      const modelShown = advisorName(pick1.model) || s.model
+      const modelShown = advisorName(pick1.model, names) || s.model
+      const advisorOff = advisorIgnored(advisor, modelShown)
       const ponytailShown = pick1.ponytail || ponytail
       const working = e.props?.isWorking === true
       // Au repos : bonjour au démarrage, joie en fin de tour, puis il dort ; sinon l'humeur donnée par les évènements.
@@ -862,7 +875,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
         editSettings(d => {
           if (id === 'off') delete d.advisorModel
           else d.advisorModel = id
-          return id === 'off' ? L('Advisor coupé au démarrage des prochaines sessions') : L('Advisor {0} au démarrage des prochaines sessions', advisorName(id))
+          return id === 'off' ? L('Advisor coupé au démarrage des prochaines sessions') : L('Advisor {0} au démarrage des prochaines sessions', advisorName(id, names))
         })
       // Avatars perso : le sélecteur de fichiers Windows copie les .svg choisis dans le dossier des avatars.
       const addAvatars = async () => {
@@ -1052,7 +1065,7 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       if (modelShown) items.push(setting('model', '🤖', 'Modèle', 'model', effort !== '' ? `${modelShown} · ${effortLabel(effort)}` : modelShown, effort !== '' ? effortColor(effort) : undefined))
       if (advisor !== '' || advisorKey === 'off') {
         const advOn = advisor !== '' && advisorKey !== 'off'
-        items.push(setting('advisor', '🧑‍🏫', 'Advisor', 'adv', advOn ? advisor : 'Off', advOn ? '#fbbf24' : '#6fdc8c'))
+        items.push(setting('advisor', '🧑‍🏫', 'Advisor', 'adv', advOn ? `${advisor}${advisorOff ? ' ⚠' : ''}` : 'Off', advOn ? '#fbbf24' : '#6fdc8c'))
       }
       if (ponytail !== '') items.push(setting('ponytail', '🐴', 'Ponytail', 'pt', cap(ponytailShown), ponytailShown === 'off' ? undefined : '#6fdc8c'))
       if (s.folder || s.branch) {
@@ -1412,14 +1425,19 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       )
       // Filet + petite croix rouge cliquable, décalée à droite, en haut de chaque menu (pas de variante rouge pour un bouton : le fond rouge est celui du Box).
       if (menu !== '') rows.push(<Box key="rule" flexDirection="row" gap={2} alignItems="center"><Text dimColor>{'─'.repeat(46)}</Text><Box backgroundColor="#e5484d" paddingX={1}><Button key="closemenu" plain label="✕" onPress={closeMenu} /></Box></Box>)
+      const updateHint = engine !== '' && olderThan(engine, NEWEST_SINCE) && (
+        <Text key="oldengine" color="warning">{L('⚠ Ton Claude Code ({0}) ne connaît pas encore {1} : mets-le à jour ({2} ou plus).', engine, 'Opus 5.6 / Sonnet 5.6', NEWEST_SINCE)}</Text>
+      )
       if (menu === 'pt' && ponytail !== '') {
         rows.push(choices('pt', 'PONYTAIL', LEVELS.map(l => [l, cap(l)]), ponytailShown, setLevel))
         rows.push(help('pthelp', 'Niveau de concision des réponses : plus il monte, moins il consomme de tokens.'))
       }
       if (menu === 'adv') {
-        rows.push(choices('adv', 'CETTE SESSION', ADVISORS.map(a => [a, a === 'off' ? 'Off' : advisorName(a)]), advisorKey, setAdvisor))
-        rows.push(choices('advdefault', 'AU DÉMARRAGE', ADVISORS.map(a => [a, a === 'off' ? 'Off' : advisorName(a)]), extras.advisorKey || 'off', setDefaultAdvisor))
+        rows.push(choices('adv', 'CETTE SESSION', ADVISORS.map(a => [a, a === 'off' ? 'Off' : advisorName(a, names)]), advisorKey, setAdvisor))
+        rows.push(choices('advdefault', 'AU DÉMARRAGE', ADVISORS.map(a => [a, a === 'off' ? 'Off' : advisorName(a, names)]), extras.advisorKey || 'off', setDefaultAdvisor))
         rows.push(help('advhelp', "L'advisor est un 2e modèle (plus fort) consulté avant les gros choix : il consomme en plus du modèle principal."))
+        if (advisorOff) rows.push(<Text key="advweak" color="warning">{L('⚠ {0} est moins fort que {1} : Claude Code ne le consulte pas. Choisis un advisor au moins aussi fort.', advisor, modelShown)}</Text>)
+        if (updateHint) rows.push(updateHint)
       }
       if (menu === 'cache') {
         rows.push(help('cachehelp1', 'CACHE · Claude relit toute la conversation à chaque message.'))
@@ -1436,12 +1454,13 @@ const feel = ($: EngineInterface, ev: MoodEvent) => update($, mood, m => nextMoo
       }
       if (menu === 'model' || menu === 'effort') {
         rows.push(
-          choices('model', 'MODÈLE', MODELS.map(m => [m, advisorName(m)]), modelShown.split(' ')[0]?.toLowerCase() ?? '', setModel),
+          choices('model', 'MODÈLE', MODELS.map(m => [m, advisorName(m, names)]), modelShown.split(' ')[0]?.toLowerCase() ?? '', setModel),
           choices('effort', 'EFFORT', EFFORTS.map(l => [l, effortLabel(l)]), effort, setEffort),
           help('efforthelp', "Effort : plus il est haut, plus Claude réfléchit (et consomme). Max ne dure que pour cette session."),
           help('modelhelp1', "Pour cette session seulement. La valeur réelle est celle de cette barre : le sélecteur du bas de VS Code ne relit pas un effort choisi ici (limite de l'extension)."),
           help('modelhelp2', 'Changer de modèle en cours de route vide le cache : le prochain message est facturé plein tarif.')
         )
+        if (updateHint) rows.push(updateHint)
       }
       if (menu === 'cave') {
         rows.push(
@@ -1898,8 +1917,10 @@ export const register: Register = (on, options: Options) => {
     await update($, t0, () => started).catch(() => undefined)
     const L = tr(await langNow($))
     await $.command.register({ name: 'statusband', description: L('Ouvre les réglages de la barre statusband') }).catch(() => undefined)
-    const { advisor, advisorKey } = await readExtras($).catch(() => ({ advisor: '', advisorKey: '' }))
-    if (advisor !== '' && advisorKey !== 'off') {
+    const { advisorKey } = await readExtras($).catch(() => ({ advisorKey: '' }))
+    const main = modelName(await $.session.model().catch(() => ''))
+    const advisor = advisorName(advisorKey, aliasNames(await versionOfEngine($), main))
+    if (advisor !== '' && !advisorIgnored(advisor, main)) {
       // Sans toast possible ici, la puce orange suffit.
       await Promise.resolve($.ui.toast(L('Advisor {0} actif (réglé par défaut) : 2 modèles consomment. Clique 🧑‍🏫 dans la barre pour le couper.', advisor))).catch(() => undefined)
     }

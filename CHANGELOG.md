@@ -2,6 +2,14 @@
 
 All notable changes to **statusband** are listed here.
 
+## [1.3.1] - 2026-12-26
+
+The model and advisor menus show the right versions again.
+
+- Opus 5.6 and Sonnet 5.6 now appear in the model and advisor menus. The band kept showing 5.5, even when Claude Code was already running 5.6.
+- The names now follow your version of Claude Code. You need 2.1.354 or later for the 5.6 models; with an older one, the menu tells you to update.
+- An advisor weaker than your main model is ignored by Claude Code, for example Sonnet when you work with Opus. The band now shows a ⚠ and explains why.
+
 ## [1.3.0] - 2026-12-24
 
 A smaller band that shows your subagents at work and lets you control your music.

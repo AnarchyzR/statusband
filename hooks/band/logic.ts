@@ -8,12 +8,42 @@ export type Usage = {
   promptCache?: { isWarm?: boolean; expiresAt?: number; ttl?: string }
 }
 
-// "opus" -> "Opus 5.5" (réglage `advisorModel`) ; un id complet passe par modelName ; off/absent -> "".
-const ALIASES: Record<string, string> = { opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5', fable: 'Fable 5.2' }
-export function advisorName(setting: unknown): string {
-  if (typeof setting !== 'string' || setting === '' || setting === 'off') return ''
-  return ALIASES[setting.toLowerCase()] ?? modelName(setting)
+// « opus », « sonnet »… sont des noms courts : c'est la version de Claude Code qui décide du modèle derrière. Le plus récent d'abord,
+// avec la version de Claude Code qui l'a apporté (https://code.claude.com/docs/en/model-config, « Version history »).
+const RELEASES: Record<string, [since: string, name: string][]> = {
+  opus: [['2.1.354', 'Opus 5.6'], ['', 'Opus 5.5']],
+  sonnet: [['2.1.354', 'Sonnet 5.6'], ['', 'Sonnet 5.5']],
+  haiku: [['', 'Haiku 5.5']],
+  fable: [['', 'Fable 5.2']],
 }
+export const NEWEST_SINCE = '2.1.354' // la plus haute version citée ci-dessus : en dessous, le menu dit de mettre Claude Code à jour
+const num = (v: string) => v.split(/[.-]/).slice(0, 3).map(n => Number(n) || 0)
+export function olderThan(version: string, than: string): boolean {
+  const [a, b] = [num(version), num(than)]
+  const i = a.findIndex((n, k) => n !== b[k])
+  return i >= 0 && a[i]! < b[i]!
+}
+const versionOf = (name: string) => { const r = / (\d+)\.(\d+)$/.exec(name); return r ? Number(r[1]) * 100 + Number(r[2]) : 0 }
+const familyOf = (name: string) => name.split(' ')[0]!.toLowerCase()
+// Le nom complet derrière chaque nom court. `live` : le modèle de la session ; plus récent que la liste, il la corrige (Claude Code a avancé, pas nous).
+// Version inconnue : les plus récents.
+export function aliasNames(version = '', live = ''): Record<string, string> {
+  return Object.fromEntries(Object.entries(RELEASES).map(([id, list]) => {
+    const name = (list.find(([since]) => since === '' || version === '' || !olderThan(version, since)) ?? list[0]!)[1]
+    return [id, familyOf(live) === id && versionOf(live) > versionOf(name) ? live : name]
+  }))
+}
+
+// "opus" -> "Opus 5.6" (réglage `advisorModel`) ; un id complet passe par modelName ; off/absent -> "".
+export function advisorName(setting: unknown, names: Record<string, string> = aliasNames()): string {
+  if (typeof setting !== 'string' || setting === '' || setting === 'off') return ''
+  return names[setting.toLowerCase()] ?? modelName(setting)
+}
+
+// Un advisor moins fort que le modèle principal est ignoré par Claude Code (https://code.claude.com/docs/en/advisor, « Choose an advisor model »).
+const RANKS = ['haiku', 'sonnet', 'opus', 'fable']
+export const advisorIgnored = (advisor: string, main: string): boolean =>
+  versionOf(main) >= 500 && RANKS.includes(familyOf(advisor)) && RANKS.indexOf(familyOf(advisor)) < RANKS.indexOf(familyOf(main))
 
 // Ce que /advisor accepte, dans l'ordre des boutons.
 export const ADVISORS = ['off', 'sonnet', 'opus', 'fable'] as const

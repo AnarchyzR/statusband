@@ -142,6 +142,10 @@ export const EN: Record<string, string> = {
   'Niveau de concision des réponses : plus il monte, moins il consomme de tokens.': 'How terse the answers are: the higher, the fewer tokens used.',
   "L'advisor est un 2e modèle (plus fort) consulté avant les gros choix : il consomme en plus du modèle principal.":
     'The advisor is a second, stronger model consulted before big decisions: it uses tokens on top of the main model.',
+  '⚠ {0} est moins fort que {1} : Claude Code ne le consulte pas. Choisis un advisor au moins aussi fort.':
+    '⚠ {0} is less capable than {1}, so Claude Code does not consult it. Pick an advisor at least as capable.',
+  '⚠ Ton Claude Code ({0}) ne connaît pas encore {1} : mets-le à jour ({2} ou plus).':
+    '⚠ Your Claude Code ({0}) does not know {1} yet: update it ({2} or later).',
   'CACHE · Claude relit toute la conversation à chaque message.': 'CACHE · Claude rereads the whole conversation with every message.',
   'Tant que le cache est actif, cette relecture coûte une fraction du prix et va plus vite.': 'While the cache is active, that reread costs a fraction of the price and is faster.',
   'Passé 1 h sans message il expire : le prochain message est facturé plein tarif.': 'After 1 h without a message it expires: the next message is billed at full price.',

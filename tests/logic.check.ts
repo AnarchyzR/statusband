@@ -10,7 +10,7 @@ import { BAR_STYLES, barGlyph, layoutPreview, LAYOUTS } from '../hooks/band/prev
 import type { Mood, MoodState } from '../hooks/band/avatar.ts'
 import { applyLook, BACKGROUNDS, FONTS, settingsPath, settingsPaths, restoreLook } from '../hooks/band/look.ts'
 import {
-  advisorId, advisorName, ADVISORS, baseName, cacheState, cells, compactLevel, contextPct, effortColor, effortLabel, effortOf,
+  advisorId, advisorIgnored, advisorName, aliasNames, olderThan, ADVISORS, baseName, cacheState, cells, compactLevel, contextPct, effortColor, effortLabel, effortOf,
   fmtCost, fmtTokens, limitOf, modelName, withLimits, PALETTES, paletteOf, parseGit, timeLeft, toneColor,
 } from '../hooks/band/logic.ts'
 
@@ -63,7 +63,20 @@ test('baseName', () => {
 })
 
 test('advisor, tokens, coût, cache', () => {
-  assert.equal(advisorName('opus'), 'Opus 5.5')
+  assert.equal(advisorName('opus'), 'Opus 5.6')
+  // Les noms courts suivent la version de Claude Code (vérifié avec 2.1.346 et 2.1.358), et le modèle en cours s'il est plus récent que la liste.
+  const names = (v: string, live = '') => Object.values(aliasNames(v, live)).join(' ')
+  assert.equal(names('2.1.358'), 'Opus 5.6 Sonnet 5.6 Haiku 5.5 Fable 5.2')
+  assert.equal(names('2.1.354'), names('2.1.358'))
+  assert.equal(names('2.1.346'), 'Opus 5.5 Sonnet 5.5 Haiku 5.5 Fable 5.2')
+  assert.equal(names('2.1.353-dev.20261220.t1.sha1'), names('2.1.346'))
+  assert.equal(names(''), names('2.1.358'))
+  assert.equal(aliasNames('2.2.0', 'Opus 5.10').opus, 'Opus 5.10')
+  assert.equal(aliasNames('2.1.358', 'Opus 5.5').opus, 'Opus 5.6') // une 5.5 choisie exprès ne change pas le nom court
+  assert.deepEqual([['2.1.9', '2.1.10'], ['2.1.354', '2.1.354'], ['3.0.0', '2.1.354']].map(([a, b]) => olderThan(a!, b!)), [true, false, false])
+  // Le tableau de la doc : un advisor moins fort que le modèle principal est ignoré.
+  assert.deepEqual([['Sonnet 5.6', 'Opus 5.6'], ['Opus 5.6', 'Fable 5.2'], ['Haiku 5.5', 'Sonnet 5.5']].map(([a, m]) => advisorIgnored(a!, m!)), [true, true, true])
+  assert.deepEqual([['Opus 5.6', 'Opus 5.6'], ['Fable 5.2', 'Opus 5.6'], ['Sonnet 5.6', 'Sonnet 5.6'], ['Sonnet 5.6', 'Haiku 5.5'], ['Sonnet 5.6', 'Opus 4.8'], ['', 'Opus 5.6'], ['Opus 5.6', '']].map(([a, m]) => advisorIgnored(a!, m!)), Array(7).fill(false))
   assert.equal(advisorName('claude-sonnet-5-5'), 'Sonnet 5.5')
   assert.equal(advisorName('off'), '')
   assert.equal(advisorName(undefined), '')

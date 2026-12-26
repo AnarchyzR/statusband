@@ -97,6 +97,7 @@ async function setup($: any, on: any, vscodeFile: string = VSCODE, compactFails 
     return { text: e.text } as never
   })
   on('session.model', () => ({ value: 'claude-opus-5-5' }) as never)
+  on('session.version', () => ({ value: { version: ENGINE } }) as never)
   on('session.cwd', () => ({ value: 'C:/Users/u/demo' }) as never)
   // git : « status -b » (branche main, 2 fichiers modifiés, 1 commit d'avance, 3 de retard), liste des branches, changement de branche.
   on('process.run', async ($: any, e: any) => {
@@ -298,6 +299,26 @@ test('réduire la barre sur une ligne, puis la déplier', async ($: any, on: any
   await ui.unmount()
 })
 
+for (const [engine, opus, sonnet, old] of [['2.1.346', 'Opus 5.5', 'Sonnet 5.5', true], ['2.1.358', 'Opus 5.6', 'Sonnet 5.6', false]] as const) {
+  test(`les modèles proposés sont ceux de Claude Code ${engine}, et un advisor ignoré se voit`, async ($: any, on: any) => {
+    ENGINE = engine
+    const { calls } = await setup($, on)
+    const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
+    const label = async (key: string) => ((await ui.find({ key })) as any)?.props?.label
+    await ui.press({ key: 'modelmenu' })
+    expect(`${await label('model-opus')} | ${await label('model-sonnet')} | ${await label('model-fable')}`).toBe(`✓ ${opus} | ${sonnet} | Fable 5.2`)
+    expect(await found(ui, { type: 'Text', text: /ne connaît pas encore Opus 5.6/ })).toBe(old) // trop ancien pour la 5.6 : la barre dit de le mettre à jour
+    await ui.press({ key: 'advisormenu' })
+    expect(`${await label('adv-opus')} | ${await label('adv-sonnet')} | ${await label('advdefault-opus')}`).toBe(`${opus} | ✓ ${sonnet} | ${opus}`)
+    // Réglé sur Sonnet avec Opus en modèle principal : Claude Code ne le consulte pas, la barre le dit. Avec Opus, plus d'alerte.
+    expect(await found(ui, { type: 'Text', text: /est moins fort que/ })).toBe(true)
+    await ui.press({ key: 'adv-opus' })
+    expect(`${await found(ui, { type: 'Text', text: /est moins fort que/ })} ${calls.some(c => c.includes('"command":"advisor"') && c.includes('"args":"opus"'))}`).toBe('false true')
+    await ui.unmount()
+    ENGINE = '2.1.346'
+  })
+}
+
 test('valeurs cliquables : modèle, effort, coût', async ($: any, on: any) => {
   const { calls } = await setup($, on)
   const ui = await $.ui.mount({ plugin: 'statusband', surface: 'vscode', ...BAND })
@@ -496,6 +517,7 @@ test('réglages dans une fenêtre à part (pane) : ⚙ Personnaliser l’ouvre, 
 
 
 // Réponse simulée de `claude plugin list --json` (null = commande absente : repli sur settings.json).
+let ENGINE = '2.1.346' // version de Claude Code simulée
 let CLI_LIST: string | null = null
 let CLI_SLOW_MS = 0 // délai simulé de `claude plugin list`
 let HTTP_LATEST: string | null = null // version publiée sur GitHub, simulée
@@ -574,7 +596,7 @@ test("langue : anglais sans réglage « language », français d'un clic", { tim
   })
   for (const c of ['layout', 'style', 'avatar', 'editor', 'widgets', 'pins', 'plugins', 'skills']) await pane.press({ key: `fold-c-${c}` }) // cartes repliées par défaut
   expect(JSON.stringify(await band.find({ key: 'compact' }))).toContain('⟲ Compact')
-  for (const text of [/Active · 58min/, /Sonnet 5\.5 ▾/]) expect(`${text}: ${await found(band, { type: 'Text', text })}`).toBe(`${text}: true`)
+  for (const text of [/Active · 58min/, /Sonnet 5\.5 ⚠ ▾/]) expect(`${text}: ${await found(band, { type: 'Text', text })}`).toBe(`${text}: true`)
   expect(JSON.stringify(await band.find({ type: 'Svg' }))).toContain('saying hello')
   expect(JSON.stringify(await pane.find({ key: 'fold-c-layout' }))).toContain('Layout') // carte repliable : son titre est dans le bouton
   for (const text of [/^WARDROBE$/, /^Every choice applies right away/]) expect(`${text}: ${await found(pane, { type: 'Text', text })}`).toBe(`${text}: true`)
